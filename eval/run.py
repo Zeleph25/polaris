@@ -47,7 +47,8 @@ import tomllib
 from pathlib import Path
 
 
-def run_sim(binary, exp, n, t, rep, d, defaults):
+def sim_command(binary, exp, n, t, rep, d, defaults):
+    """The `polaris sim` command line of one run of a sim-mode experiment."""
     cmd = [
         str(binary), "sim",
         "--protocol", exp["protocol"],
@@ -68,6 +69,11 @@ def run_sim(binary, exp, n, t, rep, d, defaults):
         cmd += ["--share-accusations"]
     if exp.get("share_disclosures"):
         cmd += ["--share-disclosures"]
+    return cmd
+
+
+def run_sim(binary, exp, n, t, rep, d, defaults):
+    cmd = sim_command(binary, exp, n, t, rep, d, defaults)
     started = time.time()
     with open(d / "sim.log", "w") as log:
         code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode

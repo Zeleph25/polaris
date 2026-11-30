@@ -1,0 +1,112 @@
+# When does the compiler beat n parallel WXSD under attack, and when do
+# failed views erase the advantage? Every experiment runs in the
+# simulator over WXSD with aggregated votes and 1 KiB inputs, at three
+# sizes and three fractions of Byzantine nodes (t = n/2, 5n/8, 3n/4), all
+# of them played. Names are <attack>-<construction>; run with
+# eval/crossover.py, which runs the tiers in order; the README's section on
+# the crossover experiment gives the commands.
+
+[defaults]
+reps = 20
+max_rounds = 5000
+
+# Tier 1: the WXSD attack; the compiler pipelined, the compiler with
+# sequential views and shared disclosures, and the baseline.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-par"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+# Tier 2: each of the two options alone, to tell their effects apart.
+
+[[experiment]]
+name = "chaos-ic-share"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+# Tier 3: the generic attack (silent or selective nodes), for contrast.
+
+[[experiment]]
+name = "mixed-ic"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-par"
+tier = 3
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
