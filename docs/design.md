@@ -532,6 +532,22 @@ that record it.
     bounded by processing needs half the round length. The minimum of n
     parallel WXSD is a property of the machine, not of the protocol.
 
+16. **The cost of every view is recorded.** Under attack the compiler's
+    bytes go mostly to views that fail: at n = 8, t = 6 with 1 KiB inputs
+    under the WXSD adversary, 98% of an honest node's bytes are outside the
+    deciding view. To measure that rather than infer it, a machine may tag
+    its messages (`RoundMachine::tag`); the compiler tags LearnOrExpose and
+    broadcast messages with their view and leaves the round 0 disclosures
+    and run-level gossip untagged. Both drivers count tagged sends per tag
+    where they already encode the message, so nothing is encoded twice and
+    the network numbers do not move. The compiler records when each view
+    starts and how it ends: `decided`, `accepted` (a later view that was
+    not needed), `bottom` or `invalid` (failed), or `unfinished` (cut off
+    by the halt). The summary line of a node's metrics lists them as
+    `tags`. Signature checks are not split by view: the sub-machines share
+    one context. `tests/sim_matches_network.rs` checks that the simulator
+    and the TCP runner report the same per-view costs.
+
 ## Testing
 
 - Unit and property tests per crate (`cargo test --workspace`).
@@ -600,9 +616,12 @@ that record it.
 
 ## Next
 
-Experiments on real hosts (the launcher, a host check and the experiment
-file are in place; docs/multihost.md), the Monte Carlo
-baseline (candidates in docs/montecarlo.md), and a long soak of the complete system. The comparison with
+The comparison of the compiler with n parallel WXSD under attack across
+t = n/2, 5n/8 and 3n/4 (`eval/crossover.toml`; README, "Compiler against
+n parallel WXSD under attack"), experiments on real hosts (the launcher, a
+host check and the experiment file are in place; docs/multihost.md), the
+Monte Carlo baseline (candidates in docs/montecarlo.md), and a long soak
+of the complete system. The comparison with
 honest-majority protocols (`eval/honest_majority.py`, Apollo and Sync
 HotStuff from the Apollo artefact) runs on loopback only. The improvements (accusations shared across
 views and with the WXSD trust graph, aggregated vote evidence, sequential

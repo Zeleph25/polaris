@@ -481,6 +481,37 @@ The same runs on two cores, at n = 8 to 32, gave polaris the same bytes and
 Sync HotStuff about 2 Delta again (1.03 to 1.09 s); Apollo's latency there
 was 7 to 129 ms, against 2 to 32 ms on the 48-core server.
 
+### Compiler against n parallel WXSD under attack
+
+When does the compiler save rounds and bytes over n parallel WXSD under
+attack, and when do failed views erase the advantage? `eval/crossover.toml`
+answers it in the simulator: n = 16, 32, 64 at t = n/2, 5n/8 and 3n/4, every
+Byzantine node played, the WXSD adversary (tiers 1 and 2) or the mixed one
+(tier 3), 1 KiB inputs, 20 seeds per cell. The compiler runs pipelined, with
+shared disclosures, with sequential views, and with both (decisions 6 and
+12); each run records the cost and outcome of every view (decision 16).
+
+`eval/crossover.py` runs the cells many at a time on one large machine, in
+order of tier, size and seed, so that every cell has a few seeds early. It
+resumes where it stopped, starts a run only while enough memory is free,
+and records a run killed at its deadline as a timeout, apart from runs that
+failed. Seed 0 of every cell first, to size the campaign:
+
+```
+python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --pilot --jobs 40
+python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --jobs 40 --tiers 1
+python3 eval/crossover_report.py eval/results/crossover --plot
+```
+
+The report gives, per attack, compiler variant, n and t, the mean decision
+round and bytes per honest node of both constructions, their ratio (n
+parallel over compiler, above 1 when the compiler is cheaper) with a 95%
+bootstrap interval, the compiler's failed views and the share of its bytes
+outside the deciding view, in `crossover.csv`, `crossover.md` and, with
+matplotlib, `crossover.png`. `eval/aggregate.py` on the same directory gives
+the usual summary, with timeouts, failures and a validity check of every
+honest entry.
+
 ## Conventions
 
 - Protocol logic never does I/O: it lives in `polaris-proto` as round
