@@ -3,6 +3,7 @@
 eval/crossover.py.
 
     eval/crossover_report.py eval/results/crossover [--plot]
+    eval/crossover_report.py path/to/crossover.csv --plot
 
 For every attack, compiler variant, n and t: the mean decision round and
 bytes sent per honest node of the compiler and of n parallel WXSD, the
@@ -10,7 +11,10 @@ ratio parallel / compiler with a 95% bootstrap interval (above 1: the
 compiler is cheaper), the compiler's failed views and the share of its
 bytes spent outside the deciding view. Writes crossover.csv and
 crossover.md in the results directory and, with --plot and matplotlib,
-crossover.png: the ratios against t/n, one line per n and variant.
+crossover.png: the ratios against t/n, one line per n and variant. Given
+a crossover.csv instead of a directory, it only draws the plot, next to
+the CSV: a machine without matplotlib can run the campaign and the table,
+and another draw the figure from the CSV alone.
 """
 
 import argparse
@@ -63,6 +67,9 @@ def main():
     ap.add_argument("--plot", action="store_true")
     args = ap.parse_args()
     root = Path(args.results)
+    if root.suffix == ".csv":
+        plot(read_csv(root), root.parent)
+        return
     runs, lost = load(root)
     rng = random.Random(1)
 
@@ -121,42 +128,65 @@ def main():
     print("\n".join(lines))
 
     if args.plot:
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
-        except ImportError:
-            print("matplotlib not installed; no plot")
-            return
-        attacks = sorted({r["attack"] for r in rows})
-        styles = {"ic": "-", "ic-share": "--", "ic-seq": ":", "ic-seq-share": "-."}
-        colors = {16: "#4e79a7", 32: "#f28e2b", 64: "#59a14f"}
-        fig, axes = plt.subplots(2, len(attacks), figsize=(5.5 * len(attacks), 7), squeeze=False, sharex=True)
-        for col, attack in enumerate(attacks):
-            for row_i, key in enumerate(("rounds", "bytes")):
-                ax = axes[row_i][col]
-                for construction in sorted({r["construction"] for r in rows if r["attack"] == attack}):
-                    for n in sorted({r["n"] for r in rows}):
-                        pts = sorted((r["t_over_n"], r[f"ratio_{key}"], r[f"ratio_{key}_lo"], r[f"ratio_{key}_hi"])
-                                     for r in rows if r["attack"] == attack and r["construction"] == construction
-                                     and r["n"] == n and f"ratio_{key}" in r)
-                        if not pts:
-                            continue
-                        xs = [p[0] for p in pts]
-                        ys = [p[1] for p in pts]
-                        err = [[p[1] - p[2] for p in pts], [p[3] - p[1] for p in pts]]
-                        ax.errorbar(xs, ys, yerr=err, color=colors.get(n, "gray"),
-                                    linestyle=styles.get(construction, "-"), marker="o", capsize=3,
-                                    label=f"n = {n}, {construction}")
-                ax.axhline(1, color="black", linewidth=0.8)
-                ax.set_yscale("log")
-                ax.set_title(f"{attack}: {key}, n parallel / compiler")
-                ax.set_xlabel("t / n")
-                ax.grid(True, alpha=0.3)
-            axes[0][col].legend(fontsize=7)
-        fig.tight_layout()
-        fig.savefig(root / "crossover.png", dpi=150)
-        print(f"plot written to {root / 'crossover.png'}")
+        plot(rows, root)
+
+
+def read_csv(path):
+    rows = []
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            row = {}
+            for k, v in r.items():
+                if v == "":
+                    continue
+                try:
+                    row[k] = int(v)
+                except ValueError:
+                    try:
+                        row[k] = float(v)
+                    except ValueError:
+                        row[k] = v
+            rows.append(row)
+    return rows
+
+
+def plot(rows, root):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("matplotlib not installed; no plot")
+        return
+    attacks = sorted({r["attack"] for r in rows})
+    styles = {"ic": "-", "ic-share": "--", "ic-seq": ":", "ic-seq-share": "-."}
+    colors = {16: "#4e79a7", 32: "#f28e2b", 64: "#59a14f"}
+    fig, axes = plt.subplots(2, len(attacks), figsize=(5.5 * len(attacks), 7), squeeze=False, sharex=True)
+    for col, attack in enumerate(attacks):
+        for row_i, key in enumerate(("rounds", "bytes")):
+            ax = axes[row_i][col]
+            for construction in sorted({r["construction"] for r in rows if r["attack"] == attack}):
+                for n in sorted({r["n"] for r in rows}):
+                    pts = sorted((r["t_over_n"], r[f"ratio_{key}"], r[f"ratio_{key}_lo"], r[f"ratio_{key}_hi"])
+                                 for r in rows if r["attack"] == attack and r["construction"] == construction
+                                 and r["n"] == n and f"ratio_{key}" in r)
+                    if not pts:
+                        continue
+                    xs = [p[0] for p in pts]
+                    ys = [p[1] for p in pts]
+                    err = [[p[1] - p[2] for p in pts], [p[3] - p[1] for p in pts]]
+                    ax.errorbar(xs, ys, yerr=err, color=colors.get(n, "gray"),
+                                linestyle=styles.get(construction, "-"), marker="o", capsize=3,
+                                label=f"n = {n}, {construction}")
+            ax.axhline(1, color="black", linewidth=0.8)
+            ax.set_yscale("log")
+            ax.set_title(f"{attack}: {key}, n parallel / compiler")
+            ax.set_xlabel("t / n")
+            ax.grid(True, alpha=0.3)
+        axes[0][col].legend(fontsize=7)
+    fig.tight_layout()
+    fig.savefig(root / "crossover.png", dpi=150)
+    print(f"plot written to {root / 'crossover.png'}")
 
 
 if __name__ == "__main__":
