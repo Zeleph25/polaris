@@ -10,8 +10,11 @@ Per run: the largest decision round over the nodes, the longest time to
 decision, the mean bytes and messages sent and received per node (under
 attack, what an honest node receives is what it has to process), the mean
 signature
-verification time, CPU time and peak memory per node, and whether every
-node decided the same output. Time, CPU and memory come from network runs
+verification time, CPU time and peak memory per node, whether every
+node decided the same output and whether every honest node's entry is its
+input. For the compiler, also the views started, the views that failed
+(their broadcast delivered bottom or an invalid vector) and the bytes sent
+in every view but the deciding one, per node. Time, CPU and memory come from network runs
 only: the simulator runs every node in one process, so it has no per-node
 value for them, and their cells are empty for its rows. Simulator runs
 report the honest nodes only. Per experiment and size: mean and standard
@@ -40,7 +43,48 @@ METRICS = [
     ("cpu_ms", "CPU time per node, ms (mean)"),
     ("max_rss_mb", "peak memory per node, MB (mean)"),
     ("late_msgs", "late messages (sum over nodes)"),
+    ("views_started", "views started per node (mean)"),
+    ("views_failed", "views failed per node (mean)"),
+    ("bytes_other_views", "bytes in views other than the deciding one per node (mean)"),
 ]
+
+FAILED = ("bottom", "invalid")
+
+
+def ic_input(node, size):
+    """Node `node`'s input, as `ic_input` in src/local.rs builds it."""
+    v = f"input-of-{node}:".encode()
+    if size == 0:
+        return v[:-1]
+    v = v[:size]
+    mask = (1 << 64) - 1
+    x = 0x9E3779B97F4A7C15 ^ ((node * 0x2545F4914F6CDD1D) & mask)
+    while len(v) < size:
+        x ^= (x << 13) & mask
+        x ^= x >> 7
+        x ^= (x << 17) & mask
+        v += bytes([x >> 56])
+    return v
+
+
+def valid(output, honest, size):
+    """Whether every honest node's entry of a decided vector is its input."""
+    values = output.get("values") if isinstance(output, dict) else None
+    if values is None:
+        return None
+    return all(values[j] == ic_input(j, size).hex() for j in honest)
+
+
+def view_costs(summary):
+    """Views started, views failed and bytes outside the deciding view, from
+    a node's per-view records; None for a protocol without views."""
+    tags = summary.get("tags")
+    if not tags:
+        return None, None, None
+    started = sum(1 for t in tags if t.get("started") is not None)
+    failed = sum(1 for t in tags if t.get("outcome") in FAILED)
+    other = sum(t["bytes_sent"] for t in tags if t.get("outcome") != "decided")
+    return started, failed, other
 
 
 def read_run(d):
@@ -52,11 +96,18 @@ def read_run(d):
     outputs = set()
     workers = set()
     runs = d / "runs"
+    byz_file = runs / "byzantine.json"
+    byzantine = set(json.loads(byz_file.read_text())["byzantine"]) if byz_file.exists() else set()
+    n = meta["n"]
+    honest = [j for j in range(n) if j not in byzantine]
+    validity = set()
     for f in sorted(runs.glob("node-*.metrics.jsonl")):
         node = int(f.stem.split("-")[1].split(".")[0])
         summary = next(json.loads(l) for l in f.read_text().splitlines() if '"summary"' in l)
         out = json.loads((runs / f"node-{node}.output.json").read_text())
         outputs.add(json.dumps(out["output"], sort_keys=True))
+        validity.add(valid(out["output"], honest, meta.get("input_bytes", 0)))
+        started, failed, other = view_costs(summary)
         if out.get("worker_threads") is not None:
             workers.add(out["worker_threads"])
         res = out.get("resources", {})
@@ -72,6 +123,9 @@ def read_run(d):
             "cpu_ms": res.get("cpu_user_ms", 0) + res.get("cpu_sys_ms", 0) if net else None,
             "max_rss_mb": res.get("max_rss_kb", 0) / 1024 if net else None,
             "late_msgs": summary["late_msgs"],
+            "views_started": started,
+            "views_failed": failed,
+            "bytes_other_views": other,
         })
     if not rows or any(r["decision_round"] is None for r in rows):
         return None
@@ -79,6 +133,7 @@ def read_run(d):
         **meta,
         "nodes": len(rows),
         "agreement": len(outputs) == 1,
+        "validity": None if None in validity else all(validity),
         "worker_threads": workers,
         "decision_round": max(r["decision_round"] for r in rows),
         "decided_after_ms": max(r["decided_after_ms"] or 0 for r in rows) if net else None,
@@ -91,6 +146,9 @@ def read_run(d):
         "cpu_ms": statistics.mean(r["cpu_ms"] for r in rows) if net else None,
         "max_rss_mb": statistics.mean(r["max_rss_mb"] for r in rows) if net else None,
         "late_msgs": sum(r["late_msgs"] for r in rows),
+        "views_started": mean_or_none(r["views_started"] for r in rows),
+        "views_failed": mean_or_none(r["views_failed"] for r in rows),
+        "bytes_other_views": mean_or_none(r["bytes_other_views"] for r in rows),
     }
 
 
@@ -117,25 +175,41 @@ def main():
     root = Path(args.results)
 
     groups = defaultdict(list)
+    unfinished = defaultdict(lambda: {"timeouts": 0, "failures": 0})
     for run_json in sorted(root.glob("*/*/rep*/run.json")):
+        meta = json.loads(run_json.read_text())
+        key = (meta["experiment"], meta["n"], meta["t"])
         r = read_run(run_json.parent)
         if r is None:
-            print(f"skipping incomplete run {run_json.parent}")
+            kind = "timeouts" if meta.get("status") == "timeout" else "failures"
+            unfinished[key][kind] += 1
+            print(f"skipping {kind[:-1]} {run_json.parent}")
             continue
-        groups[(r["experiment"], r["n"], r["t"])].append(r)
+        groups[key].append(r)
+    for key in unfinished:
+        groups.setdefault(key, [])
 
-    header = ["experiment", "mode", "protocol", "broadcast", "n", "t", "input_bytes", "byzantine", "reps", "agreement",
-              "worker_threads", "round_ms"]
+    header = ["experiment", "mode", "protocol", "broadcast", "n", "t", "input_bytes", "byzantine", "reps",
+              "timeouts", "failures", "agreement", "validity", "worker_threads", "round_ms"]
     for key, _ in METRICS:
         header += [f"{key}_mean", f"{key}_std"]
     table = []
-    for (exp, n, t), runs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+    for (exp, n, t), runs in sorted(groups.items(), key=lambda kv: kv[0]):
+        if not runs:
+            table.append({"experiment": exp, "mode": "", "protocol": "", "broadcast": "", "n": n, "t": t,
+                          "input_bytes": "", "byzantine": "", "reps": 0, **unfinished[(exp, n, t)],
+                          "agreement": "", "validity": "", "worker_threads": "", "round_ms": "",
+                          **{f"{k}_{s}": "" for k, _ in METRICS for s in ("mean", "std")}})
+            continue
+        validity = {r["validity"] for r in runs}
         row = {
             "experiment": exp, "mode": runs[0].get("mode", "net"),
             "protocol": runs[0]["protocol"], "broadcast": runs[0]["broadcast"],
             "n": n, "t": t, "input_bytes": runs[0].get("input_bytes", 0),
             "byzantine": runs[0].get("byzantine", 0),
-            "reps": len(runs), "agreement": all(r["agreement"] for r in runs),
+            "reps": len(runs), **unfinished.get((exp, n, t), {"timeouts": 0, "failures": 0}),
+            "agreement": all(r["agreement"] for r in runs),
+            "validity": "" if None in validity else all(validity),
             "worker_threads": span(set().union(*(r["worker_threads"] for r in runs))),
             "round_ms": span({r["round_ms"] for r in runs if r.get("round_ms") is not None}),
         }
@@ -150,11 +224,13 @@ def main():
         w.writeheader()
         w.writerows(table)
 
-    lines = ["| experiment | mode | n | t | input B | byz | reps | agree | workers | round ms | " + " | ".join(label for _, label in METRICS) + " |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | " + " | ".join("---" for _ in METRICS) + " |"]
+    lines = ["| experiment | mode | n | t | input B | byz | reps | timeouts | failures | agree | valid | workers | round ms | " + " | ".join(label for _, label in METRICS) + " |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | " + " | ".join("---" for _ in METRICS) + " |"]
     for row in table:
-        cells = [row["experiment"], row["mode"], str(row["n"]), str(row["t"]), str(row["input_bytes"]),
-                 str(row["byzantine"]), str(row["reps"]), "yes" if row["agreement"] else "NO",
+        yes = {True: "yes", False: "NO", "": "-"}
+        cells = [row["experiment"], row["mode"] or "-", str(row["n"]), str(row["t"]), str(row["input_bytes"]),
+                 str(row["byzantine"]), str(row["reps"]), str(row["timeouts"]), str(row["failures"]),
+                 yes[row["agreement"]] if row["reps"] else "-", yes[row["validity"]] if row["reps"] else "-",
                  row["worker_threads"] or "-", row["round_ms"] or "-"]
         for key, _ in METRICS:
             m, s = row[f"{key}_mean"], row[f"{key}_std"]
