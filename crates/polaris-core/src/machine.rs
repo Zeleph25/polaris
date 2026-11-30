@@ -63,4 +63,10 @@ pub trait RoundMachine {
     fn halt(&mut self);
 
     fn is_halted(&self) -> bool;
+
+    /// The part of the run `msg` belongs to, if the machine tags its
+    /// messages; drivers count the bytes of tagged sends per tag.
+    fn tag(_msg: &Self::Msg) -> Option<u32> {
+        None
+    }
 }

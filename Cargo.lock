@@ -1013,6 +1013,7 @@ dependencies = [
  "fixedbitset",
  "postcard",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

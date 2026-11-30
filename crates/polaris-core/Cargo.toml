@@ -12,5 +12,8 @@ postcard.workspace = true
 thiserror.workspace = true
 fixedbitset.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

@@ -56,6 +56,25 @@ where
     )
     .unwrap();
     assert_eq!(totals(&sim.outcomes), totals(&local.outcomes));
+    assert_eq!(
+        tags(&sim.outcomes),
+        tags(&local.outcomes),
+        "per-view costs differ"
+    );
+}
+
+fn tags<O>(outcomes: &[polaris::runner::Outcome<O>]) -> Vec<(u64, Vec<polaris_core::Tagged>)> {
+    let mut v: Vec<_> = outcomes
+        .iter()
+        .map(|o| {
+            (
+                u64::from(o.me),
+                o.metrics.tags().values().cloned().collect(),
+            )
+        })
+        .collect();
+    v.sort_unstable_by_key(|(me, _)| *me);
+    v
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

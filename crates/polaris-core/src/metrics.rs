@@ -4,6 +4,7 @@
 //! with that round's deltas, then one `summary` line. Byte counts are the
 //! lengths produced by [`crate::wire::encode`].
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,22 @@ impl Counters {
     }
 }
 
+/// What one tagged part of a run cost and how it ended: for the compiler,
+/// one view. `started` and `ended` are rounds; `outcome` is the machine's
+/// own word for how the part ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tagged {
+    pub tag: u32,
+    pub msgs_sent: u64,
+    pub bytes_sent: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<Round>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Round>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
@@ -50,6 +67,8 @@ pub enum Record {
         decision_round: Option<Round>,
         #[serde(flatten)]
         total: Counters,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<Tagged>,
     },
 }
 
@@ -59,12 +78,50 @@ pub struct Metrics {
     total: Counters,
     rounds: Vec<(Round, Counters)>,
     decision_round: Option<Round>,
+    tags: BTreeMap<u32, Tagged>,
 }
 
 impl Metrics {
     pub fn sent(&mut self, msgs: u64, bytes: u64) {
         self.current.msgs_sent += msgs;
         self.current.bytes_sent += bytes;
+    }
+
+    /// Counts sends that belong to part `tag` of the run, on top of
+    /// [`Metrics::sent`], which counts every send.
+    pub fn sent_tagged(&mut self, tag: u32, msgs: u64, bytes: u64) {
+        let t = self.tag_mut(tag);
+        t.msgs_sent += msgs;
+        t.bytes_sent += bytes;
+    }
+
+    pub fn tag_started(&mut self, tag: u32, round: Round) {
+        self.tag_mut(tag).started = Some(round);
+    }
+
+    /// Records how part `tag` ended; the first call wins.
+    pub fn tag_ended(&mut self, tag: u32, round: Round, outcome: &str) {
+        let t = self.tag_mut(tag);
+        if t.outcome.is_none() {
+            t.ended = Some(round);
+            t.outcome = Some(outcome.to_owned());
+        }
+    }
+
+    /// Replaces the outcome of part `tag`, keeping its round.
+    pub fn retag(&mut self, tag: u32, outcome: &str) {
+        self.tag_mut(tag).outcome = Some(outcome.to_owned());
+    }
+
+    fn tag_mut(&mut self, tag: u32) -> &mut Tagged {
+        self.tags.entry(tag).or_insert_with(|| Tagged {
+            tag,
+            ..Tagged::default()
+        })
+    }
+
+    pub fn tags(&self) -> &BTreeMap<u32, Tagged> {
+        &self.tags
     }
 
     pub fn received(&mut self, msgs: u64, bytes: u64) {
@@ -140,6 +197,7 @@ impl Metrics {
             rounds: u32::try_from(self.rounds.len()).unwrap_or(u32::MAX),
             decision_round: self.decision_round,
             total: self.total(),
+            tags: self.tags.values().cloned().collect(),
         });
         out
     }
@@ -182,5 +240,26 @@ mod tests {
         let recs = m.records(4);
         assert_eq!(recs.len(), 3);
         assert!(matches!(recs[2], Record::Summary { rounds: 2, .. }));
+    }
+
+    #[test]
+    fn tags_count_their_sends_and_keep_the_first_ending() {
+        let mut m = Metrics::default();
+        m.sent(3, 300);
+        m.sent_tagged(1, 2, 200);
+        m.tag_started(1, 1);
+        m.tag_ended(1, 5, "bottom");
+        m.tag_ended(1, 9, "unfinished");
+        let t = &m.tags()[&1];
+        assert_eq!((t.msgs_sent, t.bytes_sent), (2, 200));
+        assert_eq!((t.started, t.ended), (Some(1), Some(5)));
+        assert_eq!(t.outcome.as_deref(), Some("bottom"));
+        m.retag(1, "decided");
+        assert_eq!(m.tags()[&1].outcome.as_deref(), Some("decided"));
+        let json = serde_json::to_string(m.records(0).last().unwrap()).unwrap();
+        let back: Record = serde_json::from_str(&json).unwrap();
+        assert!(
+            matches!(back, Record::Summary { ref tags, .. } if tags[0].tag == 1 && tags[0].bytes_sent == 200)
+        );
     }
 }

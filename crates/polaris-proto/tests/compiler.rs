@@ -140,6 +140,60 @@ fn silent_byzantine_leaders_are_skipped() {
     }
 }
 
+#[test]
+fn every_view_is_costed_and_its_outcome_recorded() {
+    let (n, t) = (6, 2);
+    let (kr, keys) = setup(n, t, 2);
+    let l1 = leader(&kr, 1);
+    let l2 = leader(&kr, 2);
+    let other = if l2 != l1 {
+        l2
+    } else {
+        (0..n as NodeId).find(|&i| i != l1).unwrap()
+    };
+    let byzantine = vec![l1, other];
+    let config = CompilerConfig::for_params(kr.params).sequential();
+    let nodes = keys
+        .iter()
+        .map(|k| {
+            if byzantine.contains(&k.id) {
+                Node::Byzantine(Box::new(Silent))
+            } else {
+                Node::Honest(ic(&kr, k, config))
+            }
+        })
+        .collect();
+    let mut sim = Simulator::new(kr.params, RUN, nodes).unwrap();
+    sim.run_until_decided(500).unwrap();
+    let decided = check(&sim, &byzantine, n).view;
+    assert!(decided > 1, "view 1 has a silent leader");
+    for i in (0..n as NodeId).filter(|i| !byzantine.contains(i)) {
+        let m = sim.metrics(i);
+        let tags = m.tags();
+        for view in 1..decided {
+            assert_eq!(
+                tags[&view].outcome.as_deref(),
+                Some("bottom"),
+                "view {view}"
+            );
+            assert!(
+                tags[&view].bytes_sent > 0,
+                "a failed view still costs bytes"
+            );
+        }
+        assert_eq!(tags[&decided].outcome.as_deref(), Some("decided"));
+        let starts: Vec<Round> = (1..=decided).map(|v| tags[&v].started.unwrap()).collect();
+        assert!(
+            starts.windows(2).all(|w| w[0] < w[1]),
+            "views start in order"
+        );
+        // Everything outside the views is the round 0 disclosure.
+        let in_views: u64 = tags.values().map(|t| t.bytes_sent).sum();
+        let round0 = m.rounds()[0].1.bytes_sent;
+        assert_eq!(m.total().bytes_sent, in_views + round0);
+    }
+}
+
 /// A Byzantine leader of view 1 that discloses normally, stays silent in
 /// LearnOrExpose, and at the start of the broadcast sends whatever `submit`
 /// builds from the disclosures it collected in round 0.

@@ -240,10 +240,15 @@ impl<M: RoundMachine> Simulator<M> {
                         .collect(),
                     Dest::One(j) => vec![j],
                 };
-                self.ctxs[i].metrics.sent(
-                    recipients.len() as u64,
-                    bytes.len() as u64 * recipients.len() as u64,
-                );
+                let copies = recipients.len() as u64;
+                self.ctxs[i]
+                    .metrics
+                    .sent(copies, bytes.len() as u64 * copies);
+                if let Some(tag) = M::tag(&o.msg) {
+                    self.ctxs[i]
+                        .metrics
+                        .sent_tagged(tag, copies, bytes.len() as u64 * copies);
+                }
                 for to in recipients {
                     if self.record_transcript {
                         self.transcript.record(Entry::new(round, from, to, &bytes));

@@ -374,7 +374,13 @@ impl<B: Broadcast> Compiler<B> {
         }
     }
 
-    fn start_view(&mut self, view: View, round: Round) -> Vec<Outgoing<IcMsg<B::Msg>>> {
+    fn start_view(
+        &mut self,
+        ctx: &mut Ctx,
+        view: View,
+        round: Round,
+    ) -> Vec<Outgoing<IcMsg<B::Msg>>> {
+        ctx.metrics.tag_started(view, round + 1);
         let leader = self.leader(view);
         let mut loe = if self.config.share_accusations {
             LearnOrExpose::with_accusations(
@@ -433,6 +439,7 @@ impl<B: Broadcast> Compiler<B> {
             values: vv.entries.into_iter().map(|e| e.map(|d| d.value)).collect(),
         });
         ctx.metrics.decided(round);
+        ctx.metrics.retag(view, "decided");
         self.halt_at = Some(round + self.termination_skew);
     }
 }
@@ -579,7 +586,14 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
             self.share(a, &mut out);
         }
         for (view, delivered) in finished {
+            let bottom = delivered.is_none();
             let accepted = self.accept(ctx, delivered);
+            let outcome = match (&accepted, bottom) {
+                (Some(_), _) => "accepted",
+                (None, true) => "bottom",
+                (None, false) => "invalid",
+            };
+            ctx.metrics.tag_ended(view, round, outcome);
             if accepted.is_none() {
                 self.stats.views_skipped += 1;
             }
@@ -602,12 +616,15 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
             let next = self.stats.views_started + 1;
             if next <= self.config.max_views && self.starts_next_round(next, round) {
                 self.settled = None;
-                out.extend(self.start_view(next, round));
+                out.extend(self.start_view(ctx, next, round));
             }
         }
 
         if self.halt_at.is_some_and(|h| round >= h) {
             self.halted = true;
+            for view in self.views.keys() {
+                ctx.metrics.tag_ended(*view, round, "unfinished");
+            }
             self.views.clear();
         }
         out
@@ -623,5 +640,14 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
 
     fn is_halted(&self) -> bool {
         self.halted
+    }
+
+    /// LearnOrExpose and broadcast messages belong to their view; the
+    /// round 0 disclosures and run-level gossip belong to none.
+    fn tag(msg: &Self::Msg) -> Option<u32> {
+        match msg {
+            IcMsg::Loe { view, .. } | IcMsg::Bb { view, .. } => Some(*view),
+            IcMsg::Disclose(_) | IcMsg::Accuse(_) => None,
+        }
     }
 }
