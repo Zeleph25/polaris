@@ -493,15 +493,23 @@ shared disclosures, with sequential views, and with both (decisions 6 and
 
 `eval/crossover.py` runs the cells many at a time on one large machine, in
 order of tier, size and seed, so that every cell has a few seeds early. It
-resumes where it stopped, starts a run only while enough memory is free,
-and records a run killed at its deadline as a timeout, apart from runs that
-failed. Seed 0 of every cell first, to size the campaign:
+resumes where it stopped, starts a run only if the peak memory expected
+from the earlier runs of its cell still fits, and records a run killed at
+its deadline as a timeout, apart from runs that failed. Seed 0 of every
+cell first, to size the campaign; `--dry-run` then gives the CPU hours and
+memory left per cell:
 
 ```
 python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --pilot --jobs 40
-python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --jobs 40 --tiers 1
+python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --jobs 40 --timeout-h 36 \
+    --reserve-gb 32 --reps 20 'chaos-par/n64-*=3' --retry-timeouts
 python3 eval/crossover_report.py eval/results/crossover --plot
 ```
+
+On the 48-core server, seed 0 of n parallel WXSD under the WXSD attack at n
+= 64 took 3.7 h and 115 GB at t = 32, 7.3 h and 145 GB at t = 40, and more
+than 12 h and 170 GB at t = 48; every other run took under 4 h and 45 GB.
+Those three cells get 3 seeds, the others 20.
 
 The report gives, per attack, compiler variant, n and t, the mean decision
 round and bytes per honest node of both constructions, their ratio (n
