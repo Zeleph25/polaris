@@ -514,11 +514,15 @@ Those three cells get 3 seeds, the others 20.
 The report gives, per attack, compiler variant, n and t, the mean decision
 round and bytes per honest node of both constructions, their ratio (n
 parallel over compiler, above 1 when the compiler is cheaper) with a 95%
-bootstrap interval, the compiler's failed views and the share of its bytes
-outside the deciding view, in `crossover.csv`, `crossover.md` and, with
-matplotlib, `crossover.png`. `eval/aggregate.py` on the same directory gives
-the usual summary, with timeouts, failures and a validity check of every
-honest entry.
+bootstrap interval, the compiler's failed views and the split of its bytes
+between the deciding view, the other views and the run level (the round 0
+disclosures and, when shared, disclosures and accusations), in
+`crossover.csv`, `crossover.md` and, with matplotlib, `crossover.png`.
+`eval/aggregate.py` on the same directory gives the usual summary, with
+timeouts, failures and a validity check of every honest entry. A run that
+timed out or stalled at `max_rounds` is lost; a simulator run whose honest
+outputs differ exits with an error but writes every file, so both scripts
+read it and report it as agreement NO.
 
 ## Conventions
 

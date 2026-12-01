@@ -8,13 +8,16 @@ eval/crossover.py.
 For every attack, compiler variant, n and t: the mean decision round and
 bytes sent per honest node of the compiler and of n parallel WXSD, the
 ratio parallel / compiler with a 95% bootstrap interval (above 1: the
-compiler is cheaper), the compiler's failed views and the share of its
-bytes spent outside the deciding view. Writes crossover.csv and
-crossover.md in the results directory and, with --plot and matplotlib,
-crossover.png: the ratios against t/n, one line per n and variant. Given
-a crossover.csv instead of a directory, it only draws the plot, next to
-the CSV: a machine without matplotlib can run the campaign and the table,
-and another draw the figure from the CSV alone.
+compiler is cheaper), the compiler's failed views and the split of its
+bytes between the deciding view, the other views and the run level (the
+round 0 disclosures and, when shared, disclosures and accusations). A run
+is lost when it timed out or stalled; a simulator run whose honest outputs
+differ counts as a run and makes the cell's agreement NO. Writes
+crossover.csv and crossover.md in the results directory and, with --plot
+and matplotlib, crossover.png: the ratios against t/n, one line per n and
+variant. Given a crossover.csv instead of a directory, it only draws the
+plot, next to the CSV: a machine without matplotlib can run the campaign
+and the table, and another draw the figure from the CSV alone.
 """
 
 import argparse
@@ -87,8 +90,9 @@ def main():
             "rounds": statistics.mean(r["decision_round"] for r in ic),
             "bytes": statistics.mean(r["bytes_sent"] for r in ic),
             "views_failed": statistics.mean(r["views_failed"] or 0 for r in ic),
-            "share_other_views": statistics.mean((r["bytes_other_views"] or 0) / r["bytes_sent"] for r in ic),
         }
+        for key in ("deciding_view", "other_views", "run_level"):
+            row[f"share_{key}"] = statistics.mean((r[f"bytes_{key}"] or 0) / r["bytes_sent"] for r in ic)
         if par:
             row["par_rounds"] = statistics.mean(r["decision_round"] for r in par)
             row["par_bytes"] = statistics.mean(r["bytes_sent"] for r in par)
@@ -101,7 +105,7 @@ def main():
     fields = ["attack", "construction", "n", "t", "t_over_n", "runs", "lost", "par_runs", "par_lost",
               "agreement", "validity", "rounds", "par_rounds", "ratio_rounds", "ratio_rounds_lo", "ratio_rounds_hi",
               "bytes", "par_bytes", "ratio_bytes", "ratio_bytes_lo", "ratio_bytes_hi",
-              "views_failed", "share_other_views"]
+              "views_failed", "share_deciding_view", "share_other_views", "share_run_level"]
     with open(root / "crossover.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, restval="")
         w.writeheader()
@@ -114,7 +118,7 @@ def main():
 
     lines = ["| attack | compiler | n | t | runs (lost) | baseline runs (lost) | agree, valid | "
              "rounds: compiler / baseline | ratio rounds | MB: compiler / baseline | ratio bytes | "
-             "failed views | bytes outside the deciding view |",
+             "failed views | bytes: deciding view / other views / run level |",
              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         par_rounds = f"{r['par_rounds']:.1f}" if "par_rounds" in r else "-"
@@ -123,7 +127,8 @@ def main():
             f"| {r['attack']} | {r['construction']} | {r['n']} | {r['t']} | {r['runs']} ({r['lost']}) | "
             f"{r['par_runs']} ({r['par_lost']}) | {'yes' if r['agreement'] and r['validity'] else 'NO'} | "
             f"{r['rounds']:.1f} / {par_rounds} | {ratio(r, 'rounds')} | {r['bytes'] / 1e6:.2f} / {par_mb} | "
-            f"{ratio(r, 'bytes')} | {r['views_failed']:.1f} | {100 * r['share_other_views']:.0f}% |")
+            f"{ratio(r, 'bytes')} | {r['views_failed']:.1f} | {100 * r['share_deciding_view']:.0f}% / "
+            f"{100 * r['share_other_views']:.0f}% / {100 * r['share_run_level']:.0f}% |")
     (root / "crossover.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
