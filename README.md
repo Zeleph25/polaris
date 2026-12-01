@@ -534,16 +534,19 @@ a large campaign: a cell with no earlier run has no expected peak, so its
 runs start without a memory budget.
 
 ```
-python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --pilot --jobs 40
-python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --jobs 40 --timeout-h 36 \
-    --reserve-gb 32 --reps 20 'chaos-par/n64-*=3' --retry-timeouts
+python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --pilot --jobs 48
+python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --jobs 48 --timeout-h 4 \
+    --reserve-gb 32 --retry-timeouts
 python3 eval/crossover_report.py eval/results/crossover --plot
 ```
 
-On the 48-core server, seed 0 of n parallel WXSD under the WXSD attack at n
-= 64 took 3.7 h and 115 GB at t = 32, 7.3 h and 145 GB at t = 40, and more
-than 12 h and 170 GB at t = 48; every other run took under 4 h and 45 GB.
-Those three cells get 3 seeds, the others 20.
+On the 48-core server, with 20 seeds of every cell, the longest runs are
+n parallel WXSD under the WXSD attack at n = 64, t = 48, 45 to 50 min and
+4.9 GB each, then under the mixed attack at n = 64, up to 11 min and 30
+GB; every other run is shorter and smaller, so the pilot lasts one such
+run and the campaign a few hours. Before decision 19 (docs/design.md) the
+n = 64 parallel runs took 3.7 h to more than 12 h and 115 to 170 GB each,
+which is what `--timeout-h` and `--reserve-gb` were made for.
 
 Repetition `k` of a cell runs `polaris sim --seed k+1`, so the seed 0 of
 `--pilot` is `--seed 1` on the command line. To rerun one run by hand,
