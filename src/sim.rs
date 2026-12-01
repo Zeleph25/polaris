@@ -9,11 +9,13 @@
 //! same `node-<i>` files as on the network, with an empty transcript;
 //! Byzantine nodes get none, and `byzantine.json` lists them.
 //!
-//! The run turns on the verification memo of `polaris_crypto::memo`: every
-//! node checks the same signatures, and here they all live in one process.
-//! The counts of checks are the same as on the network; the time spent on
-//! them is not, and the summary's `sig_verify_ns` of a simulator run says
-//! how long the lookups took.
+//! The run turns on the verification memo of `polaris_crypto::memo` unless
+//! told otherwise: every node checks the same signatures, and here they all
+//! live in one process. The counts of checks are the same as on the
+//! network; the time spent on them is not, and the summary's
+//! `sig_verify_ns` of a simulator run says how long the lookups took. The
+//! nodes of a round can run on several threads; the results do not depend
+//! on how many.
 
 use std::path::Path;
 use std::time::Duration;
@@ -61,6 +63,10 @@ pub struct SimSpec {
     pub max_rounds: u32,
     pub seed: u64,
     pub run_id: u64,
+    /// Threads that run the nodes of a round.
+    pub threads: usize,
+    /// Whether to check each distinct signature once per round.
+    pub memo: bool,
 }
 
 pub struct SimResult<O> {
@@ -157,8 +163,10 @@ where
             )
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    polaris_crypto::memo::enable(true);
-    let mut sim = Simulator::new(params, spec.run_id, nodes)?.with_transcript(false);
+    polaris_crypto::memo::enable(spec.memo);
+    let mut sim = Simulator::new(params, spec.run_id, nodes)?
+        .with_transcript(false)
+        .with_threads(spec.threads);
     sim.run_until_decided(spec.max_rounds)
         .context("the simulator stalled")?;
     // Keep going until every honest node has halted, as the network runner

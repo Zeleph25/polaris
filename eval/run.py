@@ -29,7 +29,9 @@ of every node's runtime for network runs: a number, or "auto" for the
 cores of a host divided by the nodes it runs, at least 1. Without it a
 node starts one worker per core, whatever else runs on the host.
 --worker-threads overrides the file for every experiment ("default" for
-one worker per core).
+one worker per core). `threads` (in [defaults] or an experiment) is the
+number of threads a simulator run spreads a round's nodes over, which
+does not change its results; one without it.
 
 --round-ms-from takes the minimums.csv of eval/round_search.py: a network
 run whose experiment and size have a measured minimum longer than its
@@ -69,6 +71,9 @@ def sim_command(binary, exp, n, t, rep, d, defaults):
         cmd += ["--share-accusations"]
     if exp.get("share_disclosures"):
         cmd += ["--share-disclosures"]
+    threads = exp.get("threads", defaults.get("threads"))
+    if threads:
+        cmd += ["--threads", str(threads)]
     return cmd
 
 

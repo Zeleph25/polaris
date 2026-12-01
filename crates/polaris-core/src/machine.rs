@@ -42,7 +42,8 @@ impl Ctx {
     }
 }
 
-pub trait RoundMachine {
+/// `Send`, so that a driver can run the nodes of a round on several threads.
+pub trait RoundMachine: Send {
     /// The wire message of this protocol.
     type Msg: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
     /// What the instance decides.

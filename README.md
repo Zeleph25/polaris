@@ -310,11 +310,16 @@ simulator counts rounds, messages, bytes and signature work exactly, so
 only wall-clock time is missing from those rows. Every node in the
 simulator checks the same signatures, so `polaris sim` checks each
 distinct one once per round and gives the other nodes the result
-(decision 18 in docs/design.md): the counts of checks are the network's,
-the time the simulator reports for them is not. `eval/compare_sims.py`
+(decision 18 in docs/design.md; `--no-memo` checks everything at every
+node): the counts of checks are the network's, the time the simulator
+reports for them is not. A round's messages are kept once and every node
+reads them (decision 19), and `--threads k` runs a round's nodes on `k`
+threads (decision 20; `threads` in an experiment file does the same for
+`run.py` and `crossover.py`); neither changes a result. `eval/compare_sims.py`
 runs two binaries over every protocol and adversary at small n and diffs
 everything they write but that time, which is how a change to the
-simulator is shown to leave the results alone:
+simulator is shown to leave the results alone; `tests/sim_threads.rs`
+does the same for the thread count and the memo within one binary:
 
 ```
 cargo run --release -- sim --protocol ic --broadcast wxsd --n 32 --t 16 --adversary mixed --seed 1 --out runs/sim

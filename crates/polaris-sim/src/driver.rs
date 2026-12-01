@@ -18,6 +18,12 @@
 //! process has the verification memo on ([`polaris_crypto::memo`], turned
 //! on by `polaris sim`), the driver clears it at the start of every round
 //! and the first node to check a signature does the work for all of them.
+//!
+//! Within a round the nodes are independent: every honest node reads its
+//! view and writes its own outbox, and every adversary does the same with
+//! the honest outboxes in view. With `with_threads(k)`, the honest nodes are
+//! dealt round robin to `k` threads and run, then the adversaries; the
+//! outboxes are merged by node id, so the result does not depend on `k`.
 
 use polaris_core::{Ctx, Dest, Metrics, NodeId, Outgoing, Params, Round, RoundMachine, wire};
 
@@ -63,6 +69,7 @@ pub struct Simulator<M: RoundMachine> {
     started: bool,
     transcript: Transcript,
     record_transcript: bool,
+    threads: usize,
 }
 
 impl<M: RoundMachine> Simulator<M> {
@@ -100,6 +107,7 @@ impl<M: RoundMachine> Simulator<M> {
             started: false,
             transcript: Transcript::default(),
             record_transcript: true,
+            threads: 1,
         })
     }
 
@@ -112,6 +120,12 @@ impl<M: RoundMachine> Simulator<M> {
 
     pub fn with_transcript(mut self, record: bool) -> Self {
         self.record_transcript = record;
+        self
+    }
+
+    /// Threads that run the nodes of a round; one by default.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
         self
     }
 
@@ -141,17 +155,23 @@ impl<M: RoundMachine> Simulator<M> {
         }
         let n = self.params.n;
         let sent = &self.sent;
+        let threads = self.threads;
         let mut outboxes: Vec<Vec<Outgoing<M::Msg>>> = (0..n).map(|_| Vec::new()).collect();
 
-        for (i, node) in self.nodes.iter_mut().enumerate() {
-            if let Node::Honest(m) = node {
-                let ctx = &mut self.ctxs[i];
+        let honest = |i: usize, node: &mut Node<M>, ctx: &mut Ctx| match node {
+            Node::Honest(m) => {
                 let (inbox, bytes) = view::<M>(sent, ctx.me);
                 ctx.metrics.received(inbox.len() as u64, bytes);
-                if !m.is_halted() {
-                    outboxes[i] = m.end_round(ctx, r, &inbox);
+                if m.is_halted() {
+                    None
+                } else {
+                    Some((i, m.end_round(ctx, r, &inbox)))
                 }
             }
+            Node::Byzantine(_) => None,
+        };
+        for (i, out) in run_nodes(&mut self.nodes, &mut self.ctxs, threads, honest) {
+            outboxes[i] = out;
         }
 
         let honest_sends: Vec<HonestSend<'_, M::Msg>> = outboxes
@@ -165,14 +185,14 @@ impl<M: RoundMachine> Simulator<M> {
                 })
             })
             .collect();
-        let mut byzantine_outboxes: Vec<(usize, Vec<Outgoing<M::Msg>>)> = Vec::new();
-        for (i, node) in self.nodes.iter_mut().enumerate() {
-            if let Node::Byzantine(a) = node {
-                let ctx = &mut self.ctxs[i];
+        let byzantine = |i: usize, node: &mut Node<M>, ctx: &mut Ctx| match node {
+            Node::Byzantine(a) => {
                 let (inbox, _) = view::<M>(sent, ctx.me);
-                byzantine_outboxes.push((i, a.act(ctx, r, &inbox, &honest_sends)));
+                Some((i, a.act(ctx, r, &inbox, &honest_sends)))
             }
-        }
+            Node::Honest(_) => None,
+        };
+        let byzantine_outboxes = run_nodes(&mut self.nodes, &mut self.ctxs, threads, byzantine);
         drop(honest_sends);
         for (i, out) in byzantine_outboxes {
             outboxes[i] = out;
@@ -275,6 +295,55 @@ impl<M: RoundMachine> Simulator<M> {
         }
         self.sent = sent;
     }
+}
+
+/// Calls `run(i, node, ctx)` on every node and collects what it returns, in
+/// node order: on the calling thread, or dealt round robin to `threads`
+/// scoped threads. Every node is touched by one thread only, so the result
+/// is the same either way.
+fn run_nodes<M, F, T>(nodes: &mut [Node<M>], ctxs: &mut [Ctx], threads: usize, run: F) -> Vec<T>
+where
+    M: RoundMachine,
+    F: Fn(usize, &mut Node<M>, &mut Ctx) -> Option<T> + Sync,
+    T: Send,
+{
+    let mut work: Vec<(usize, &mut Node<M>, &mut Ctx)> = nodes
+        .iter_mut()
+        .zip(ctxs.iter_mut())
+        .enumerate()
+        .map(|(i, (node, ctx))| (i, node, ctx))
+        .collect();
+    if threads <= 1 {
+        return work
+            .iter_mut()
+            .filter_map(|(i, node, ctx)| run(*i, node, ctx))
+            .collect();
+    }
+    let mut dealt: Vec<Vec<(usize, &mut Node<M>, &mut Ctx)>> =
+        (0..threads).map(|_| Vec::new()).collect();
+    for (k, item) in work.into_iter().enumerate() {
+        dealt[k % threads].push(item);
+    }
+    let run = &run;
+    let mut results: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = dealt
+            .into_iter()
+            .map(|mut items| {
+                scope.spawn(move || {
+                    items
+                        .iter_mut()
+                        .filter_map(|(i, node, ctx)| run(*i, node, ctx).map(|t| (*i, t)))
+                        .collect::<Vec<(usize, T)>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a node's round panicked"))
+            .collect()
+    });
+    results.sort_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, t)| t).collect()
 }
 
 /// Node `me`'s inbox for the round whose messages are `sent`: every message

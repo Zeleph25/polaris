@@ -51,6 +51,8 @@ where
             max_rounds: 80,
             seed: 3,
             run_id: 1,
+            threads: 2,
+            memo: true,
         },
         machines,
     )

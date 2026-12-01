@@ -140,6 +140,14 @@ enum Cmd {
         share_accusations: bool,
         #[arg(long)]
         share_disclosures: bool,
+        /// Threads that run the nodes of a round; the results do not depend
+        /// on it.
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+        /// Check every signature at every node instead of each distinct one
+        /// once per round; slower, same results.
+        #[arg(long)]
+        no_memo: bool,
         #[arg(long)]
         out: PathBuf,
     },
@@ -405,6 +413,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             aggregate_votes,
             share_accusations,
             share_disclosures,
+            threads,
+            no_memo,
             out,
         } => {
             let spec = SimSpec {
@@ -415,6 +425,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 max_rounds,
                 seed,
                 run_id: 1,
+                threads,
+                memo: !no_memo,
             };
             let config = ic_config(
                 Params::new(n, t)?,

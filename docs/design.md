@@ -603,8 +603,9 @@ that record it.
     domain tag, the run id, the body and the signature, so a hit is the
     result the check would compute. `ed25519::verify` and `verify_batch`,
     `bls::Public::verify`, `MultiSig::verify` and `MultiSig::aggregate` look
-    it up when it is on. `polaris sim` turns it on; the simulator clears it
-    at the start of every round, which bounds it to one round's distinct
+    it up when it is on. `polaris sim` turns it on (`--no-memo` does not);
+    the simulator clears it at the start of every round, which bounds it to
+    one round's distinct
     checks, since the redundancy is the `n` recipients of one message
     checking it in the same round. A batch verification excludes the items
     whose result is known and records the rest; nothing is ever inferred
@@ -667,6 +668,21 @@ that record it.
     peak of 413 MB. What is left is one copy of each message sent in a
     round, `n^3 t'` entries, 2.4 GB at `n = 64, t = 48`, plus one view of
     16 bytes per entry for each node being run.
+
+20. **A round's nodes can run on several threads.** Within a round the
+    nodes are independent: an honest node reads its view of the round's
+    messages and writes its own outbox and metrics, and an adversary does
+    the same with the honest outboxes in view. `Simulator::with_threads(k)`
+    (`polaris sim --threads k`, `threads` in an experiment file) deals the
+    nodes round robin to `k` scoped threads, honest nodes first, then the
+    adversaries, and merges the outboxes by node id, so a run gives the
+    same results for every `k`; one thread is the default. The memo is
+    shared between the threads behind sharded locks. `tests/sim_threads.rs`
+    runs the same seeds with one, three and `n` threads and with the memo
+    on and off and compares every metric, tag and output. The speedup
+    depends on the balance of the nodes' work and on the cores free for
+    the run; the campaign's largest runs, which fit only two at a time
+    before decision 19, are the ones to measure it on.
 
 ## Testing
 

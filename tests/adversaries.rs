@@ -33,6 +33,8 @@ fn check<F: Machines>(
                 max_rounds: 20_000,
                 seed,
                 run_id: 7,
+                threads: 1,
+                memo: true,
             },
             machines,
         )
