@@ -261,7 +261,7 @@ impl Adversary<Wxsd> for AccusingSender {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, WxsdMsg)>,
+        inbox: &[(NodeId, &WxsdMsg)],
         _: &[HonestSend<'_, WxsdMsg>],
     ) -> Vec<Outgoing<WxsdMsg>> {
         self.inner.end_round(ctx, round, inbox)
@@ -325,7 +325,7 @@ impl Adversary<Wxsd> for FakeEvidenceLeader {
         &mut self,
         _: &mut Ctx,
         round: Round,
-        _: Vec<(NodeId, WxsdMsg)>,
+        _: &[(NodeId, &WxsdMsg)],
         _: &[HonestSend<'_, WxsdMsg>],
     ) -> Vec<Outgoing<WxsdMsg>> {
         if round + 1 != self.epoch_len {
@@ -420,7 +420,7 @@ impl Adversary<Wxsd> for ForgingCommitter {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, WxsdMsg)>,
+        inbox: &[(NodeId, &WxsdMsg)],
         _: &[HonestSend<'_, WxsdMsg>],
     ) -> Vec<Outgoing<WxsdMsg>> {
         self.inner

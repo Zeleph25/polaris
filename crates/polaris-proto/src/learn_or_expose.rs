@@ -193,8 +193,8 @@ impl LearnOrExpose {
     }
 
     /// Lines 10-15: learn disclosures of unresolved parties; return the ones to forward.
-    fn take_disclosures(&mut self, ctx: &mut Ctx, discs: Vec<Disclosure>) -> Vec<Disclosure> {
-        let candidates: Vec<Disclosure> = discs
+    fn take_disclosures(&mut self, ctx: &mut Ctx, discs: Vec<&Disclosure>) -> Vec<Disclosure> {
+        let candidates: Vec<&Disclosure> = discs
             .into_iter()
             .filter(|d| {
                 usize::from(d.sender) < self.keyring.n() && self.unresolved.contains(d.sender)
@@ -217,7 +217,7 @@ impl LearnOrExpose {
             }
             self.entries[usize::from(d.sender)] = Some(d.clone());
             self.stats.learned += 1;
-            learned.push(d);
+            learned.push(d.clone());
         }
         learned
     }
@@ -240,7 +240,7 @@ impl RoundMachine for LearnOrExpose {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, LoeMsg)>,
+        inbox: &[(NodeId, &LoeMsg)],
     ) -> Vec<Outgoing<LoeMsg>> {
         if self.halted || self.finished {
             return vec![];
@@ -254,7 +254,7 @@ impl RoundMachine for LearnOrExpose {
         let mut discs = Vec::new();
         for (_, msg) in inbox {
             match msg {
-                LoeMsg::Accuse(a) => accs.push(a),
+                LoeMsg::Accuse(a) => accs.push(*a),
                 LoeMsg::Disclose(d) => discs.push(d),
             }
         }

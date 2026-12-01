@@ -158,7 +158,7 @@ impl Adversary<LearnOrExpose> for AccuseHonest {
         &mut self,
         _: &mut Ctx,
         _: Round,
-        _: Vec<(NodeId, LoeMsg)>,
+        _: &[(NodeId, &LoeMsg)],
         _: &[HonestSend<'_, LoeMsg>],
     ) -> Vec<Outgoing<LoeMsg>> {
         self.honest
@@ -180,7 +180,7 @@ impl Adversary<LearnOrExpose> for FakeFlood {
         &mut self,
         _: &mut Ctx,
         round: Round,
-        _: Vec<(NodeId, LoeMsg)>,
+        _: &[(NodeId, &LoeMsg)],
         _: &[HonestSend<'_, LoeMsg>],
     ) -> Vec<Outgoing<LoeMsg>> {
         let mut out = Vec::new();
@@ -231,7 +231,7 @@ impl Adversary<LearnOrExpose> for NoForward {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, LoeMsg)>,
+        inbox: &[(NodeId, &LoeMsg)],
         _: &[HonestSend<'_, LoeMsg>],
     ) -> Vec<Outgoing<LoeMsg>> {
         let out = self.inner.end_round(ctx, round, inbox);
@@ -251,7 +251,7 @@ impl Adversary<LearnOrExpose> for LateDiscloser {
         &mut self,
         _: &mut Ctx,
         round: Round,
-        _: Vec<(NodeId, LoeMsg)>,
+        _: &[(NodeId, &LoeMsg)],
         _: &[HonestSend<'_, LoeMsg>],
     ) -> Vec<Outgoing<LoeMsg>> {
         if round + 1 == self.at_round {

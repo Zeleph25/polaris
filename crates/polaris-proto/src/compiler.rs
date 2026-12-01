@@ -298,8 +298,8 @@ impl<B: Broadcast> Compiler<B> {
     /// Keeps the first valid disclosure per sender. Everything is verified
     /// before anything is kept, so a forgery that arrives first cannot
     /// shadow the real one.
-    fn take_disclosures(&mut self, ctx: &mut Ctx, discs: Vec<Disclosure>) -> Vec<Disclosure> {
-        let candidates: Vec<Disclosure> = discs
+    fn take_disclosures(&mut self, ctx: &mut Ctx, discs: Vec<&Disclosure>) -> Vec<Disclosure> {
+        let candidates: Vec<&Disclosure> = discs
             .into_iter()
             .filter(|d| {
                 usize::from(d.sender) < self.keyring.n()
@@ -321,7 +321,7 @@ impl<B: Broadcast> Compiler<B> {
             let slot = &mut self.known[usize::from(d.sender)];
             if !bad.contains(&i) && slot.is_none() {
                 *slot = Some(d.clone());
-                learned.push(d);
+                learned.push(d.clone());
             }
         }
         learned
@@ -492,7 +492,7 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, Self::Msg)>,
+        inbox: &[(NodeId, &Self::Msg)],
     ) -> Vec<Outgoing<Self::Msg>> {
         if self.halted {
             return vec![];
@@ -501,18 +501,18 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
 
         let mut discs = Vec::new();
         let mut accs = Vec::new();
-        let mut loe_in: BTreeMap<View, Vec<(NodeId, LoeMsg)>> = BTreeMap::new();
-        let mut bb_in: BTreeMap<View, Vec<(NodeId, B::Msg)>> = BTreeMap::new();
+        let mut loe_in: BTreeMap<View, Vec<(NodeId, &LoeMsg)>> = BTreeMap::new();
+        let mut bb_in: BTreeMap<View, Vec<(NodeId, &B::Msg)>> = BTreeMap::new();
         for (from, msg) in inbox {
             match msg {
                 IcMsg::Disclose(d) => discs.push(d),
-                IcMsg::Accuse(a) => accs.push(a),
+                IcMsg::Accuse(a) => accs.push(*a),
                 IcMsg::Loe {
                     msg: LoeMsg::Disclose(d),
                     ..
                 } if self.config.share_disclosures => discs.push(d),
-                IcMsg::Loe { view, msg } => loe_in.entry(view).or_default().push((from, msg)),
-                IcMsg::Bb { view, msg } => bb_in.entry(view).or_default().push((from, msg)),
+                IcMsg::Loe { view, msg } => loe_in.entry(*view).or_default().push((*from, msg)),
+                IcMsg::Bb { view, msg } => bb_in.entry(*view).or_default().push((*from, msg)),
             }
         }
         let learned = self.take_disclosures(ctx, discs);
@@ -542,7 +542,7 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
                     let inbox = loe_in.remove(&view).unwrap_or_default();
                     out.extend(route_loe(
                         view,
-                        loe.end_round(&mut self.sub, round, inbox),
+                        loe.end_round(&mut self.sub, round, &inbox),
                         self.config.share_disclosures,
                         &mut self.sent,
                     ));
@@ -564,7 +564,7 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
                 }
                 Phase::Bb(bb) => {
                     let inbox = bb_in.remove(&view).unwrap_or_default();
-                    out.extend(wrap_bb(view, bb.end_round(&mut self.sub, round, inbox)));
+                    out.extend(wrap_bb(view, bb.end_round(&mut self.sub, round, &inbox)));
                     if let Some(delivered) = bb.output() {
                         finished.push((view, delivered.clone()));
                         if self.config.view_spacing == 0 {

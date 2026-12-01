@@ -8,6 +8,12 @@
 //! behavior depends only on the inputs and the adversary, and two runs with
 //! the same inputs give the same transcript.
 //!
+//! A round's messages are kept once, as the senders' outboxes, and a
+//! recipient's inbox is a view of them: references to the messages addressed
+//! to it, in delivery order. A message sent to all is therefore stored once,
+//! not once per recipient, which is what bounds the memory of n parallel
+//! WXSD, whose forwarding rounds deliver `n^3` messages to every node.
+//!
 //! Every node checks the same signatures on the same bytes, so when the
 //! process has the verification memo on ([`polaris_crypto::memo`], turned
 //! on by `polaris sim`), the driver clears it at the start of every round
@@ -19,7 +25,7 @@ use crate::adversary::{Adversary, HonestSend};
 use crate::transcript::{Entry, Transcript};
 
 /// Everything a node received in one round, in sender-id order.
-pub type Inbox<M> = Vec<(NodeId, <M as RoundMachine>::Msg)>;
+pub type Inbox<'a, M> = Vec<(NodeId, &'a <M as RoundMachine>::Msg)>;
 
 pub enum Node<M: RoundMachine> {
     Honest(M),
@@ -42,11 +48,16 @@ pub enum SimError {
     Stalled(u32),
 }
 
+/// One sender's messages of a round, each with its encoded length.
+type Sent<M> = Vec<(Outgoing<M>, u64)>;
+
 pub struct Simulator<M: RoundMachine> {
     params: Params,
     nodes: Vec<Node<M>>,
     ctxs: Vec<Ctx>,
-    inboxes: Vec<Vec<(NodeId, M::Msg)>>,
+    /// What every node sent at the start of the round about to run, by
+    /// sender: the one copy of each message that every recipient reads.
+    sent: Vec<Sent<M::Msg>>,
     first_round: Round,
     round: Round,
     started: bool,
@@ -83,7 +94,7 @@ impl<M: RoundMachine> Simulator<M> {
             params,
             nodes,
             ctxs,
-            inboxes: (0..params.n).map(|_| Vec::new()).collect(),
+            sent: (0..params.n).map(|_| Vec::new()).collect(),
             first_round: 0,
             round: 0,
             started: false,
@@ -128,24 +139,18 @@ impl<M: RoundMachine> Simulator<M> {
         if polaris_crypto::memo::is_enabled() {
             polaris_crypto::memo::clear();
         }
-        let inboxes: Vec<Vec<(NodeId, M::Msg)>> =
-            self.inboxes.iter_mut().map(std::mem::take).collect();
-        let mut outboxes: Vec<Vec<Outgoing<M::Msg>>> =
-            (0..self.params.n).map(|_| Vec::new()).collect();
-        let mut byzantine_inboxes: Vec<Option<Inbox<M>>> =
-            (0..self.params.n).map(|_| None).collect();
+        let n = self.params.n;
+        let sent = &self.sent;
+        let mut outboxes: Vec<Vec<Outgoing<M::Msg>>> = (0..n).map(|_| Vec::new()).collect();
 
-        for (i, inbox) in inboxes.into_iter().enumerate() {
-            match &mut self.nodes[i] {
-                Node::Honest(m) => {
-                    let ctx = &mut self.ctxs[i];
-                    ctx.metrics
-                        .received(inbox.len() as u64, Self::wire_size(&inbox));
-                    if !m.is_halted() {
-                        outboxes[i] = m.end_round(ctx, r, inbox);
-                    }
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if let Node::Honest(m) = node {
+                let ctx = &mut self.ctxs[i];
+                let (inbox, bytes) = view::<M>(sent, ctx.me);
+                ctx.metrics.received(inbox.len() as u64, bytes);
+                if !m.is_halted() {
+                    outboxes[i] = m.end_round(ctx, r, &inbox);
                 }
-                Node::Byzantine(_) => byzantine_inboxes[i] = Some(inbox),
             }
         }
 
@@ -161,9 +166,11 @@ impl<M: RoundMachine> Simulator<M> {
             })
             .collect();
         let mut byzantine_outboxes: Vec<(usize, Vec<Outgoing<M::Msg>>)> = Vec::new();
-        for (i, inbox) in byzantine_inboxes.into_iter().enumerate() {
-            if let (Some(inbox), Node::Byzantine(a)) = (inbox, &mut self.nodes[i]) {
-                byzantine_outboxes.push((i, a.act(&mut self.ctxs[i], r, inbox, &honest_sends)));
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if let Node::Byzantine(a) = node {
+                let ctx = &mut self.ctxs[i];
+                let (inbox, _) = view::<M>(sent, ctx.me);
+                byzantine_outboxes.push((i, a.act(ctx, r, &inbox, &honest_sends)));
             }
         }
         drop(honest_sends);
@@ -229,41 +236,65 @@ impl<M: RoundMachine> Simulator<M> {
         self.params
     }
 
-    fn wire_size(msgs: &[(NodeId, M::Msg)]) -> u64 {
-        msgs.iter()
-            .map(|(_, m)| wire::encode(m).map(|b| b.len() as u64).unwrap_or(0))
-            .sum()
-    }
-
-    /// Moves every outbox into the recipients' inboxes for `round`, recording
-    /// the transcript and the senders' metrics.
+    /// Keeps every outbox as the messages of `round`, recording the
+    /// transcript and the senders' metrics; the recipients read them from
+    /// there.
     fn deliver(&mut self, round: Round, outboxes: Vec<Vec<Outgoing<M::Msg>>>) {
+        let n = self.params.n;
+        let mut sent: Vec<Sent<M::Msg>> = Vec::with_capacity(n);
         for (i, out) in outboxes.into_iter().enumerate() {
             let from = NodeId::try_from(i).expect("n fits a NodeId");
+            let mut kept = Vec::with_capacity(out.len());
             for o in out {
                 let bytes = wire::encode(&o.msg).expect("protocol messages serialize");
-                let recipients: Vec<NodeId> = match o.to {
-                    Dest::All => (0..self.params.n)
-                        .map(|j| NodeId::try_from(j).expect("fits"))
-                        .collect(),
-                    Dest::One(j) => vec![j],
+                let copies = match o.to {
+                    Dest::All => n as u64,
+                    Dest::One(_) => 1,
                 };
-                let copies = recipients.len() as u64;
-                self.ctxs[i]
-                    .metrics
-                    .sent(copies, bytes.len() as u64 * copies);
+                let len = bytes.len() as u64;
+                self.ctxs[i].metrics.sent(copies, len * copies);
                 if let Some(tag) = M::tag(&o.msg) {
-                    self.ctxs[i]
-                        .metrics
-                        .sent_tagged(tag, copies, bytes.len() as u64 * copies);
+                    self.ctxs[i].metrics.sent_tagged(tag, copies, len * copies);
                 }
-                for to in recipients {
-                    if self.record_transcript {
-                        self.transcript.record(Entry::new(round, from, to, &bytes));
+                if self.record_transcript {
+                    match o.to {
+                        Dest::All => {
+                            for j in 0..n {
+                                let to = NodeId::try_from(j).expect("fits");
+                                self.transcript.record(Entry::new(round, from, to, &bytes));
+                            }
+                        }
+                        Dest::One(to) => {
+                            self.transcript.record(Entry::new(round, from, to, &bytes))
+                        }
                     }
-                    self.inboxes[usize::from(to)].push((from, o.msg.clone()));
                 }
+                kept.push((o, len));
+            }
+            sent.push(kept);
+        }
+        self.sent = sent;
+    }
+}
+
+/// Node `me`'s inbox for the round whose messages are `sent`: every message
+/// addressed to it, by sender in id order and in the order each sender
+/// produced them, with the bytes they add up to on the wire.
+fn view<M: RoundMachine>(sent: &[Sent<M::Msg>], me: NodeId) -> (Inbox<'_, M>, u64) {
+    let mut inbox = Vec::new();
+    let mut bytes = 0;
+    for (i, out) in sent.iter().enumerate() {
+        let from = NodeId::try_from(i).expect("n fits a NodeId");
+        for (o, len) in out {
+            let mine = match o.to {
+                Dest::All => true,
+                Dest::One(j) => j == me,
+            };
+            if mine {
+                inbox.push((from, &o.msg));
+                bytes += len;
             }
         }
     }
+    (inbox, bytes)
 }

@@ -147,7 +147,8 @@ where
         let out = if machine.is_halted() {
             vec![]
         } else {
-            machine.end_round(&mut ctx, round, msgs)
+            let inbox: Vec<(NodeId, &M::Msg)> = msgs.iter().map(|(from, m)| (*from, m)).collect();
+            machine.end_round(&mut ctx, round, &inbox)
         };
         ctx.metrics.end_round(round);
         send_all(&transport, &mut ctx, round + 1, out, M::tag);

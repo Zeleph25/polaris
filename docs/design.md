@@ -34,7 +34,10 @@ everything that arrived in a round and returns what to send at the start
 of the next one, `output` and `halt` close an instance. A machine never
 touches sockets, clocks or randomness; it receives its keys when it is
 built and a `Ctx` (identity, parameters, run id, metrics sink) on every
-call. Messages are typed per protocol and serialized with `postcard`.
+call. Messages are typed per protocol and serialized with `postcard`. The
+inbox is borrowed, sender and message, so that the driver can hand one
+message to every recipient; a machine clones what it keeps or forwards
+(decision 19).
 
 Two drivers run the same machines:
 
@@ -404,9 +407,9 @@ that record it.
     decoded as soon as it arrives, so its encoded form is freed at once,
     and the inbox is put in sender order in place, by a stable counting
     placement: a stable sort of the decoded messages allocates a buffer of
-    up to half the inbox. (c) `Parallel` takes each instance's messages out
-    of the round's inbox in turn instead of copying the inbox into n
-    inboxes. (d) The transcript file is written line by line rather than
+    up to half the inbox. (c) `Parallel` hands each instance its messages
+    of the round's inbox instead of copying the inbox into n inboxes. (d)
+    The transcript file is written line by line rather than
     built as one string first. Nothing changes on the wire; the machines
     see the same inboxes in the same order, and the tests that compare
     every network inbox with the simulator's still pass.
@@ -430,7 +433,8 @@ that record it.
     messages one at a time could drop forwarded duplicates as they arrive
     and keep n^2 of them, but every protocol here, and the simulator, is
     written against whole-round inboxes, and the baseline should run on
-    the same driver as the compiler.
+    the same driver as the compiler. (The simulator's inboxes are the
+    subject of decision 19.)
 
 14. **Worker threads per node.** `worker_threads` in a node's config
     (`--worker-threads` for `genconfig` and `local`; `worker_threads` in an
@@ -623,6 +627,46 @@ that record it.
     verified yet, and that set depends on the node's history, so those
     aggregates miss; the fallback checks of single parts, the accusation
     aggregates and the commit evidence hit.
+
+19. **The simulator keeps each message once.** This is where the memory of
+    n parallel WXSD under attack went.
+
+    *What happened.* The driver delivered a message by cloning it into
+    every recipient's inbox, `n` copies of a message sent to all. In the
+    round after a TrustCast round in which nodes distrust voters (those
+    whose vote they miss, held back or with a bad BLS part, about two
+    thirds of the Byzantine ones), every node forwards the `n t'`
+    accusations it received per instance, `t'` the voters distrusted, and
+    the inboxes of the next round hold `n^4 t'` entries. An entry is the
+    `WxsdMsg` enum, 288 bytes whatever the variant, against about 100 on
+    the wire for an accusation. At `n = 32, t = 24` that round held 19.3M
+    entries, 5.6 GB; the formula gives 151 of the 199 MB measured at
+    `n = 16, t = 12`, and 101, 130 and 155 GB at `n = 64` for `t = 32, 40`
+    and `48`, against the 115, 145 and 170 GB observed on the 48-core
+    server.
+
+    *The change.* `end_round` and `Adversary::act` take the inbox as
+    `&[(NodeId, &Msg)]`. The simulator keeps the round's messages as the
+    senders' outboxes, each with its encoded length, and builds every
+    node's inbox as a view of them just before the node runs: references
+    to the messages addressed to it, by sender in id order and in the
+    order each sender produced them, the order the old inboxes had. The
+    bytes received are the sum of the recorded lengths, so nothing is
+    encoded twice. The machines read the inbox and clone what they keep
+    or forward, which they already did; `Parallel` hands each instance
+    the references to its messages. The network runner builds the same
+    view of the messages it decoded.
+
+    *What it keeps.* Every result: `eval/compare_sims.py` finds no
+    difference against the reference binary, and the simulator still
+    matches the TCP runner.
+
+    *What it measures.* On a 2-core machine, the profiled run at `n = 16`,
+    `t = 12` peaks at 34 MB instead of 199 MB, and `n = 32, t = 24`, which
+    the old driver could not finish within 7 GB, runs in 244 s with a
+    peak of 413 MB. What is left is one copy of each message sent in a
+    round, `n^3 t'` entries, 2.4 GB at `n = 64, t = 48`, plus one view of
+    16 bytes per entry for each node being run.
 
 ## Testing
 

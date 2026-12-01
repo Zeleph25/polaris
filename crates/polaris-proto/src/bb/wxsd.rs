@@ -932,7 +932,7 @@ impl RoundMachine for Wxsd {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, WxsdMsg)>,
+        inbox: &[(NodeId, &WxsdMsg)],
     ) -> Vec<Outgoing<WxsdMsg>> {
         if self.halted || self.output.is_some() {
             return vec![];
@@ -948,14 +948,14 @@ impl RoundMachine for Wxsd {
 
         // Graph messages first: accusations in one batch, then equivocations.
         let mut accs = Vec::new();
-        let mut signed = Vec::new();
+        let mut signed: Vec<&WxsdMsg> = Vec::new();
         for (_, msg) in inbox {
             match msg {
-                WxsdMsg::Accuse(a) => accs.push(a),
+                WxsdMsg::Accuse(a) => accs.push(*a),
                 WxsdMsg::Equivocation(eq) => {
-                    if let Some(v) = self.equivocation_verifies(ctx, &eq) {
+                    if let Some(v) = self.equivocation_verifies(ctx, eq) {
                         self.remove_node(v);
-                        self.forward(WxsdMsg::Equivocation(eq), &mut out);
+                        self.forward((*msg).clone(), &mut out);
                     }
                 }
                 other => signed.push(other),
@@ -991,7 +991,7 @@ impl RoundMachine for Wxsd {
         // Signed protocol messages: record the first body per node and type,
         // turn a second one into equivocation evidence.
         for msg in signed {
-            let (new, equivocation) = match &msg {
+            let (new, equivocation) = match msg {
                 WxsdMsg::Propose(p) => {
                     if !self.epoch_relevant(clock, p.body.epoch)
                         || p.from != self.leader(p.body.epoch)

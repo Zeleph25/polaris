@@ -341,13 +341,16 @@ impl Adversary<DolevStrong> for Chaos {
         &mut self,
         _ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, DsMsg)>,
+        inbox: &[(NodeId, &DsMsg)],
         honest_sends: &[HonestSend<'_, DsMsg>],
     ) -> Vec<Outgoing<DsMsg>> {
         let phase = round - *self.first_round.get_or_insert(round) + 1;
         let mut out = Vec::new();
-        let mut seen: Vec<DsMsg> = inbox.into_iter().map(|(_, m)| m).collect();
-        seen.extend(honest_sends.iter().map(|h| h.msg.msg.clone()));
+        let seen: Vec<&DsMsg> = inbox
+            .iter()
+            .map(|(_, m)| *m)
+            .chain(honest_sends.iter().map(|h| &h.msg.msg))
+            .collect();
         for m in seen {
             if m.chain.iter().any(|l| l.signer == self.keys.id) || !self.rng.random_bool(0.6) {
                 continue;

@@ -27,7 +27,7 @@ pub trait Adversary<M: RoundMachine>: Send {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, M::Msg)>,
+        inbox: &[(NodeId, &M::Msg)],
         honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>>;
 }
@@ -41,7 +41,7 @@ impl<M: RoundMachine> Adversary<M> for Silent {
         &mut self,
         _ctx: &mut Ctx,
         _round: Round,
-        _inbox: Vec<(NodeId, M::Msg)>,
+        _inbox: &[(NodeId, &M::Msg)],
         _honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>> {
         vec![]
@@ -85,7 +85,7 @@ impl<M: RoundMachine + Send> Adversary<M> for Selective<M> {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, M::Msg)>,
+        inbox: &[(NodeId, &M::Msg)],
         _honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>> {
         let out = self.inner.end_round(ctx, round, inbox);
@@ -125,7 +125,7 @@ impl<M: RoundMachine> Adversary<M> for Scripted<M::Msg> {
         &mut self,
         _ctx: &mut Ctx,
         round: Round,
-        _inbox: Vec<(NodeId, M::Msg)>,
+        _inbox: &[(NodeId, &M::Msg)],
         _honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>> {
         self.after_round.remove(&round).unwrap_or_default()

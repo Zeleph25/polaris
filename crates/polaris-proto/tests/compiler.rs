@@ -217,12 +217,12 @@ impl Adversary<Ic> for BadLeader {
         &mut self,
         _: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, Msg)>,
+        inbox: &[(NodeId, &Msg)],
         _: &[HonestSend<'_, Msg>],
     ) -> Vec<Outgoing<Msg>> {
         for (_, m) in inbox {
             if let IcMsg::Disclose(d) = m {
-                self.known[usize::from(d.sender)].get_or_insert(d);
+                self.known[usize::from(d.sender)].get_or_insert(d.clone());
             }
         }
         if round + 1 == self.bb_round {

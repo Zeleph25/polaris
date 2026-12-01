@@ -193,16 +193,16 @@ impl RoundMachine for DolevStrong {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, DsMsg)>,
+        inbox: &[(NodeId, &DsMsg)],
     ) -> Vec<Outgoing<DsMsg>> {
         if self.halted || self.output.is_some() {
             return vec![];
         }
         let phase = round - *self.first_round.get_or_insert(round) + 1;
         let mut fresh = Vec::new();
-        for (_, msg) in &inbox {
+        for (_, msg) in inbox {
             if self.extract(ctx, msg, phase) {
-                fresh.push(msg);
+                fresh.push(*msg);
             }
         }
         if phase < self.rounds() {

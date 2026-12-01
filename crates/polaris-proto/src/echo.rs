@@ -87,7 +87,7 @@ impl RoundMachine for Echo {
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, EchoMsg)>,
+        inbox: &[(NodeId, &EchoMsg)],
     ) -> Vec<Outgoing<EchoMsg>> {
         if self.halted || self.output.is_some() {
             return vec![];
@@ -97,7 +97,7 @@ impl RoundMachine for Echo {
         // Everything of this phase, signature-checked in one batch.
         let candidates: Vec<(NodeId, Vec<u8>, &Sig, Payload<'_>)> = inbox
             .iter()
-            .filter_map(|(from, msg)| match (phase, msg) {
+            .filter_map(|(from, msg)| match (phase, *msg) {
                 (0, EchoMsg::Value { value, sig }) => {
                     Some((*from, value_body(value), sig, Payload::Value(value)))
                 }

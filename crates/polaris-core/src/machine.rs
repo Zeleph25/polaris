@@ -11,6 +11,10 @@
 //!   that arrived during r (the node's own `Dest::All` sends included), in
 //!   sender-id order; the messages it returns are sent at the start of r + 1.
 //! - After `halt`, the driver stops calling the machine and drops its messages.
+//!
+//! The inbox is borrowed: the driver owns the messages, and a message sent
+//! to all is one message read by every recipient, not one copy per
+//! recipient. A machine clones what it keeps or forwards.
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -40,20 +44,21 @@ impl Ctx {
 
 pub trait RoundMachine {
     /// The wire message of this protocol.
-    type Msg: Serialize + DeserializeOwned + Clone + Send + 'static;
+    type Msg: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
     /// What the instance decides.
     type Output;
 
     /// Messages to send at the start of the instance's first round.
     fn start(&mut self, ctx: &mut Ctx) -> Vec<Outgoing<Self::Msg>>;
 
-    /// End of round `round`, with everything that arrived during it;
-    /// returns the messages to send at the start of the next round.
+    /// End of round `round`, with everything that arrived during it, each
+    /// message with its sender; returns the messages to send at the start
+    /// of the next round.
     fn end_round(
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, Self::Msg)>,
+        inbox: &[(NodeId, &Self::Msg)],
     ) -> Vec<Outgoing<Self::Msg>>;
 
     /// The decision, once there is one.

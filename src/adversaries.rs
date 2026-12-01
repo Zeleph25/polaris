@@ -180,7 +180,7 @@ impl<M> DsChaos<M> {
     /// fabricated value if the sender is Byzantine, and one forged chain.
     /// Reacting once per instance keeps the Byzantine nodes from feeding on
     /// each other's forgeries without bound.
-    fn exploit<T: CarriesDs + Clone>(&mut self, seen: &[T]) -> Vec<Outgoing<T>> {
+    fn exploit<T: CarriesDs + Clone>(&mut self, seen: &[&T]) -> Vec<Outgoing<T>> {
         let mut longest: BTreeMap<u64, &DsMsg> = BTreeMap::new();
         for m in seen {
             if let Some((instance, ds)) = m.ds()
@@ -252,11 +252,14 @@ where
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, M::Msg)>,
+        inbox: &[(NodeId, &M::Msg)],
         honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>> {
-        let mut seen: Vec<M::Msg> = inbox.iter().map(|(_, m)| m.clone()).collect();
-        seen.extend(honest_sends.iter().map(|h| h.msg.msg.clone()));
+        let seen: Vec<&M::Msg> = inbox
+            .iter()
+            .map(|(_, m)| *m)
+            .chain(honest_sends.iter().map(|h| &h.msg.msg))
+            .collect();
         let own = self.inner.end_round(ctx, round, inbox);
         let mut out = self.corrupt_sends(own);
         out.extend(self.exploit(&seen));
@@ -514,13 +517,13 @@ where
         &mut self,
         ctx: &mut Ctx,
         round: Round,
-        inbox: Vec<(NodeId, M::Msg)>,
+        inbox: &[(NodeId, &M::Msg)],
         honest_sends: &[HonestSend<'_, M::Msg>],
     ) -> Vec<Outgoing<M::Msg>> {
         let picked = Self::pick(
             inbox
                 .iter()
-                .map(|(_, m)| m)
+                .map(|(_, m)| *m)
                 .chain(honest_sends.iter().map(|h| &h.msg.msg)),
         );
         let own = self.inner.end_round(ctx, round, inbox);
