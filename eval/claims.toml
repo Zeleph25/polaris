@@ -1,0 +1,59 @@
+# Runs that add to eval/crossover.toml what the latency claims need: many
+# seeds of the compiler's main cells, under both adversaries, for the
+# distribution of the first honest leader X and of the decision round: 200
+# at n = 16 and 32, where a run takes seconds, 50 at n = 64, where it takes
+# minutes. The first 20 seeds repeat the crossover campaign's runs. Run
+# with eval/crossover.py, then read the results with eval/claims.py:
+#
+#   python3 eval/crossover.py eval/claims.toml --out eval/results/claims --jobs 48 --reserve-gb 32
+#   python3 eval/claims.py eval/results/claims
+
+[defaults]
+reps = 200
+max_rounds = 5000
+
+[[experiment]]
+name = "chaos-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24]]
+
+[[experiment]]
+name = "chaos-ic"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 50
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 50
+sizes = [[64, 32], [64, 40], [64, 48]]

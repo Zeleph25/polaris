@@ -43,11 +43,13 @@ polaris/                   root package: the node binary
   eval/
     matrix.toml            the experiments on one host; hosts.toml the same across ssh hosts,
                            threads.toml the worker-thread comparison, crossover.toml the
-                           compiler against n parallel WXSD under attack
+                           compiler against n parallel WXSD under attack, claims.toml the
+                           seeds the paper's latency claims need
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
     crossover_report.py    the crossover ratios with bootstrap intervals, and the figure
+    claims.py              checks the paper's claims against a results directory
     compare_sims.py        checks that two binaries give the same simulator results
     round_search.py        the shortest round length at which network runs keep up
     honest_majority.py     Apollo and Sync HotStuff on loopback, next to polaris
@@ -578,6 +580,57 @@ timeouts, failures and a validity check of every honest entry. A run that
 timed out or stalled at `max_rounds` is lost; a simulator run whose honest
 outputs differ exits with an error but writes every file, so both scripts
 read it and report it as agreement NO.
+
+### Checking the paper's claims
+
+The paper proves its compiler correct and bounds its latency and
+communication (Theorem 5.1), on top of LearnOrExpose (Lemma 6.1) and a
+leader election that is honest with probability `(n - t) / n`. The tests
+exercise the lemma's properties and the compiler's at small sizes
+(docs/design.md, "Testing"); `eval/claims.py` checks the theorem's on the
+runs of a campaign, every honest node's files of every finished run:
+
+```
+python3 eval/claims.py eval/results/crossover
+python3 eval/crossover.py eval/claims.toml --out eval/results/claims --jobs 48 --reserve-gb 32
+python3 eval/claims.py eval/results/claims
+```
+
+Per run: consistency and validity of the decided vector, honest decisions
+within `Delta_sim` rounds of each other, one decided view `U*` at or
+before the first view `X` with an honest leader, every completed view
+with an honest leader accepted, the honest nodes agreeing on every
+completed view's outcome (Claim 1 of the proof), and, with pipelined
+views, the halting round within the proof's bound
+`1 + U* c + R + Delta_sim + max Lat_BB`, the maximum over the views up to
+`U*` of the rounds their broadcast took, and the views started within
+`ceil(latency / c)`. The leaders are recomputed from each run's seed
+(`polaris keygen` gives the crs; the PRF is HMAC-SHA-256), so a run does
+not record them. Per cell: the honest-leader share over the first 100
+views of every seed against `(n - t) / n`, the mean of `X` against
+`n / (n - t)`, the mean decision round against the bound in expectation,
+the compiler's decision round across `n` at fixed `t / n` (constant,
+where `n` parallel broadcasts grow like `log n`), the growth of the bytes
+of both, and the bytes of the dissemination step against
+`(n - 1) (L_in + 64)` per node. The script writes `claims.md` and
+`claims.csv` next to the runs and lists every failed check with its
+seed. `eval/claims.toml` adds the seeds the distributions need: 200 per
+cell at n = 16 and 32, 50 at n = 64, of the compiler's main cells under
+both attacks; the first 20 repeat the campaign's. On the 48-core server
+the n = 16 and 32 cells take minutes and the n = 64 ones under an hour.
+With `--sweep`, the script also reads the output of the LearnOrExpose
+sweep and checks that every instance resolved within `R` rounds and that
+the proofs stay within `n (ceil(n / 8) + 96)` bytes:
+
+```
+cargo test -p polaris-proto --release --test robustness -- --ignored --nocapture > sweep.log
+python3 eval/claims.py eval/results/crossover --sweep sweep.log
+```
+
+In debug builds, LearnOrExpose asserts the invariant the proof of its
+Progress rests on: a party still unresolved in round `r` is at distance at
+least `r` from the node, so `R` rounds, one more than the diameter, leave
+nothing unresolved. Every debug test runs under it.
 
 ## Conventions
 

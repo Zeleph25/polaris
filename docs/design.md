@@ -753,6 +753,16 @@ that record it.
   into tables and plots;
   `run.json` per run records the exit codes, and the aggregator checks that
   every (honest) node of a run decided the same output.
+- The paper's claims against a campaign (`eval/claims.py`; README,
+  "Checking the paper's claims"): per run, consistency, validity,
+  decisions within `Delta_sim`, the decided view at or before the first
+  honest leader's (recomputed from the seed), honest leaders' views
+  accepted, Claim 1 of the proof of Theorem 5.1, and the proof's latency
+  bound; per cell, the election's fairness, the bound in expectation, and
+  the decision round and bytes across `n`. `eval/claims.toml` adds the
+  seeds the distributions need. In debug builds LearnOrExpose asserts the
+  distance-growth invariant of the proof of its Progress: a party still
+  unresolved in round `r` is at distance at least `r`.
 
 ## Next
 
