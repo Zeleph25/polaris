@@ -12,8 +12,9 @@ records a status: "ok", "failed" (the simulator exited with an error, for
 example because an honest node was still running at max_rounds) or
 "timeout" (killed after --timeout-h hours), and the run's peak memory.
 
-Runs go in order of tier, then size, then seed, so that every cell of the
-first tier has a few seeds before any cell has many. A run whose run.json
+Runs go in order of tier, then size, then seed: within one size every cell
+gets its first seed before any cell gets its second, and a size starts
+once the previous one is done. A run whose run.json
 says ok or timeout is skipped, so an interrupted campaign resumes where it
 stopped; --retry-failed and --retry-timeouts also rerun those.
 

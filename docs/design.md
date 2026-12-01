@@ -284,7 +284,15 @@ that record it.
    evidence in round `r` has forwarded it, and the leader holds it by
    `r + 1`. The diameter bound is `d = ceil(2n / (n - t))` from
    LearnOrExpose, slightly above the paper's `ceil(n/h) + floor(n/h) - 1`,
-   which only adds check rounds.
+   which only adds check rounds. An instance also has an epoch budget,
+   `max_epochs` (64), which the paper's protocol does not: a node that
+   ends epoch 64 without terminating decides bottom and logs an error. An
+   epoch leader is honest with probability at least `1/4` at `t <= 3n/4`,
+   so the budget runs out with probability about `(3/4)^64`, or `10^-8`,
+   per instance. The budget check comes after the termination check of
+   the same round, so a node could decide bottom in the round a peer
+   terminates on a value, which is as unlikely. The error line in a run's
+   log is the sign that its result is not the paper's.
 10. **The naive broadcast stays in the tree.** It is a two-round broadcast
     with validity but without agreement (a Byzantine sender and one
     Byzantine forwarder split the honest nodes; see
@@ -547,6 +555,36 @@ that record it.
     `tags`. Signature checks are not split by view: the sub-machines share
     one context. `tests/sim_matches_network.rs` checks that the simulator
     and the TCP runner report the same per-view costs.
+
+17. **No view starts after the decision.** Algorithm 1 starts every view
+    whose time comes before the node halts, including a view falling in
+    the `Delta_sim` rounds between the decision and the halt (lines 20 to
+    22); the compiler starts none once it has decided.
+
+    *Why it is safe.* A view started in that window can never deliver at
+    any honest node. The node that decided at round `r` halts at
+    `r + Delta_sim`; every other honest node decides by `r + Delta_sim`,
+    since the deciding broadcast terminates within `Delta_sim` rounds at
+    all of them, and halts by `r + 2 Delta_sim`; the view's LearnOrExpose
+    alone takes `R = d + 1 >= 3` rounds. With `Delta_sim <= 1`, nothing
+    the view sends reaches a broadcast, so decisions, outputs and halting
+    rounds are the same as under the paper's rule.
+
+    *What it saves.* The view's opening round of LearnOrExpose, every
+    disclosure the node holds to everyone, `n^2 L` bytes per node (4 MB at
+    `n = 64` with 1 KiB inputs), in the runs where a view start falls in
+    the window. Over Dolev-Strong (`Delta_sim = 0`) there is no window;
+    with sequential views no view starts after a decision anyway; with
+    shared disclosures the opening sends nothing new. Over WXSD with
+    `c = R`, an epoch is `3R` rounds, every view starts at a round that is
+    1 modulo `R`, and a broadcast that terminates `j` rounds into its
+    Commit phase does so at a round that is `1 + j` modulo `R`, so the
+    round after the decision is a view start only when `j = R - 1`: the
+    deciding broadcast terminated in the last round of its epoch (or of
+    the following Propose phase, on commits that arrived late). That never
+    happens in an all-honest run, which terminates in the first Commit
+    round, and rarely under attack. Other spacings, such as the `c = R / 2`
+    of the tests, hit the window more often.
 
 ## Testing
 

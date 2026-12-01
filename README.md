@@ -25,11 +25,13 @@ wire formats.
 ```
 polaris/                   root package: the node binary
   src/
-    main.rs                command line: keygen, genconfig, node, local
+    main.rs                command line: keygen, genconfig, node, sim, local
     net.rs                 authenticated TCP channels (nonce handshake, framed, round-labeled)
     runner.rs              wall-clock round schedule, late-message accounting, output files
     config.rs              per-node TOML configuration
     local.rs               an n-node cluster in one process, checked against the simulator
+    sim.rs                 runs under attack in the simulator, written out like network runs
+    adversaries.rs         the Dolev-Strong and WXSD adversaries
   crates/
     polaris-core/          NodeId, Round, Params, NodeSet, wire encoding, RoundMachine, Metrics
     polaris-crypto/        Ed25519 (batch verify), BLS12-381 multi-signatures with proofs of
@@ -38,8 +40,20 @@ polaris/                   root package: the node binary
                            (Dolev-Strong, WXSD, and a naive one for the harness), the IC
                            compiler, the parallel-broadcast baseline
     polaris-sim/           lockstep simulator, adversaries, transcripts
-  eval/                    matrix.toml, run.py (one process per node), aggregate.py (tables, plots)
-  docs/                    design.md, messages.md
+  eval/
+    matrix.toml            the experiments on one host; hosts.toml the same across ssh hosts,
+                           threads.toml the worker-thread comparison, crossover.toml the
+                           compiler against n parallel WXSD under attack
+    run.py                 runs a matrix, one process per node, on this host or over ssh
+    crossover.py           runs the simulator cells of a matrix many at a time
+    aggregate.py           tables and plots from a results directory
+    crossover_report.py    the crossover ratios with bootstrap intervals, and the figure
+    round_search.py        the shortest round length at which network runs keep up
+    honest_majority.py     Apollo and Sync HotStuff on loopback, next to polaris
+    check_hosts.py         checks the ssh hosts of an experiment file before a run
+    test_hosts.py          tests the multi-host path of run.py on this machine
+    hetzner/               servers on Hetzner Cloud: up.sh, down.sh, cloud-init.yaml, hosts.py
+  docs/                    design.md, messages.md, multihost.md, montecarlo.md
 ```
 
 Every protocol is a `RoundMachine`: a deterministic state machine that is
@@ -492,12 +506,16 @@ shared disclosures, with sequential views, and with both (decisions 6 and
 12); each run records the cost and outcome of every view (decision 16).
 
 `eval/crossover.py` runs the cells many at a time on one large machine, in
-order of tier, size and seed, so that every cell has a few seeds early. It
+order of tier, then size, then seed: within one size every cell gets its
+first seed before any cell gets its second, and a size starts once the
+previous one is done, so the n = 64 cells come last in their tier. It
 resumes where it stopped, starts a run only if the peak memory expected
 from the earlier runs of its cell still fits, and records a run killed at
 its deadline as a timeout, apart from runs that failed. Seed 0 of every
 cell first, to size the campaign; `--dry-run` then gives the CPU hours and
-memory left per cell:
+memory left per cell. Run `--pilot`, or one seed of each new cell, before
+a large campaign: a cell with no earlier run has no expected peak, so its
+runs start without a memory budget.
 
 ```
 python3 eval/crossover.py eval/crossover.toml --out eval/results/crossover --pilot --jobs 40
@@ -510,6 +528,29 @@ On the 48-core server, seed 0 of n parallel WXSD under the WXSD attack at n
 = 64 took 3.7 h and 115 GB at t = 32, 7.3 h and 145 GB at t = 40, and more
 than 12 h and 170 GB at t = 48; every other run took under 4 h and 45 GB.
 Those three cells get 3 seeds, the others 20.
+
+Repetition `k` of a cell runs `polaris sim --seed k+1`, so the seed 0 of
+`--pilot` is `--seed 1` on the command line. To rerun one run by hand,
+take the `command` field of its `run.json`; for `chaos-par/n64-t32/rep0`
+it is
+
+```
+target/release/polaris sim --protocol parallel --broadcast wxsd --n 64 --t 32 --byzantine 32 \
+    --adversary wxsd-chaos --seed 1 --max-rounds 5000 --input-bytes 1024 \
+    --out eval/results/crossover/chaos-par/n64-t32/rep0/runs --aggregate-votes
+```
+
+Failed views mean different things under the two attacks. Under the WXSD
+attack a Byzantine node discloses in round 0 and runs LearnOrExpose
+honestly, since the adversary corrupts WXSD messages only, so every
+LearnOrExpose resolves in its first round and a view fails only when its
+leader equivocates as the WXSD sender: the failed views of tiers 1 and 2
+are Byzantine leaders whose broadcast ended in bottom or in an invalid
+vector. Under the mixed attack a silent Byzantine node never discloses,
+so every view's LearnOrExpose has to expose it; a view fails when its
+leader is silent, and sometimes when it is selective, since the nodes its
+proposal skips distrust it in the first round even though the forwarded
+copy reaches them in the next.
 
 The report gives, per attack, compiler variant, n and t, the mean decision
 round and bytes per honest node of both constructions, their ratio (n
