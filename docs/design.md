@@ -603,11 +603,13 @@ that record it.
     domain tag, the run id, the body and the signature, so a hit is the
     result the check would compute. `ed25519::verify` and `verify_batch`,
     `bls::Public::verify`, `MultiSig::verify` and `MultiSig::aggregate` look
-    it up when it is on. `polaris sim` turns it on (`--no-memo` does not);
-    the simulator clears it at the start of every round, which bounds it to
-    one round's distinct
-    checks, since the redundancy is the `n` recipients of one message
-    checking it in the same round. A batch verification excludes the items
+    it up when it is on. `polaris sim` turns it on (`--no-memo` does not).
+    The table lives for the run: most of the redundancy is the `n`
+    recipients of one message checking it in the same round, but a message
+    forwarded reaches other nodes a round later, and commit evidence comes
+    back in the next epoch's proposal, which a table emptied every round
+    checked again; the driver empties it only past `MEMO_LIMIT` results
+    (4M, a few hundred megabytes). A batch verification excludes the items
     whose result is known and records the rest; nothing is ever inferred
     from one check about another (an aggregate that passes says nothing
     about its parts alone).
@@ -623,11 +625,13 @@ that record it.
     still compares the simulator with the TCP runner.
 
     *What it measures.* The profiled run goes from 133 s to 34 s on a 2-core
-    machine. What is left is one pairing per BLS group that differs from
-    node to node: `check_bls_votes` aggregates the votes a node has not
-    verified yet, and that set depends on the node's history, so those
-    aggregates miss; the fallback checks of single parts, the accusation
-    aggregates and the commit evidence hit.
+    machine with a table emptied every round, and to 14 s with the table
+    kept; at `n = 32, t = 24`, keeping it takes the run from 160 s to 96 s.
+    What is left is one pairing per BLS group that differs from node to
+    node: `check_bls_votes` aggregates the votes a node has not verified
+    yet, and that set depends on which late votes reached the node, so
+    those aggregates miss; the fallback checks of single parts, the
+    accusation aggregates and the commit evidence hit.
 
 19. **The simulator keeps each message once.** This is where the memory of
     n parallel WXSD under attack went.

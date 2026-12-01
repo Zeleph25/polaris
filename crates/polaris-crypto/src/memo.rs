@@ -3,14 +3,15 @@
 //! the same bytes, and the answer is the same each time.
 //!
 //! Off by default, so a network node measures its own signature work. The
-//! simulator turns it on and clears it at the start of every round, which
-//! keeps the table the size of one round's distinct checks: the redundant
-//! work is the `n` recipients of one message checking it in the same round.
-//! A key is the blake3 digest of everything a check depends on (the public
-//! keys, the domain tag, the run id, the body and the signature), so a hit is
-//! exactly the result the check would compute. The callers count a hit as a
-//! check, so the metrics are the same with the table on or off; only the
-//! time they measure for it changes.
+//! simulator turns it on and keeps it for the run, since a message is
+//! checked again in later rounds by the nodes it reaches by forwarding and
+//! commit evidence travels on in proposals; `trim` empties it once it holds
+//! more than a given number of results, which bounds its memory. A key is
+//! the blake3 digest of everything a check depends on (the public keys, the
+//! domain tag, the run id, the body and the signature), so a hit is exactly
+//! the result the check would compute. The callers count a hit as a check,
+//! so the metrics are the same with the table on or off; only the time they
+//! measure for it changes.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -58,6 +59,25 @@ pub fn enable(on: bool) {
 
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
+}
+
+/// Forgets every result once more than `limit` are kept; returns whether
+/// it did.
+pub fn trim(limit: usize) -> bool {
+    let results: usize = RESULTS
+        .iter()
+        .map(|shard| shard.read().expect("memo lock").len())
+        .sum();
+    let values: usize = VALUES
+        .iter()
+        .map(|shard| shard.read().expect("memo lock").len())
+        .sum();
+    let kept = results + values;
+    if kept > limit {
+        clear();
+        return true;
+    }
+    false
 }
 
 /// Forgets every result.
@@ -175,5 +195,17 @@ mod tests {
         assert_eq!(lookup_value(&key), Some(vec![1, 2]));
         clear();
         assert_eq!(lookup_value(&key), None);
+    }
+
+    #[test]
+    fn trim_empties_the_table_past_its_limit() {
+        clear();
+        for i in 0..10u8 {
+            record(Key::new("trim").part(&[i]).finish(), true);
+        }
+        assert!(!trim(10));
+        assert_eq!(lookup(&Key::new("trim").part(&[3]).finish()), Some(true));
+        assert!(trim(9));
+        assert_eq!(lookup(&Key::new("trim").part(&[3]).finish()), None);
     }
 }

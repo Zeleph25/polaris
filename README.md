@@ -309,10 +309,10 @@ copies of seen messages are flooded); honest nodes get the same files as on the 
 simulator counts rounds, messages, bytes and signature work exactly, so
 only wall-clock time is missing from those rows. Every node in the
 simulator checks the same signatures, so `polaris sim` checks each
-distinct one once per round and gives the other nodes the result
-(decision 18 in docs/design.md; `--no-memo` checks everything at every
-node): the counts of checks are the network's, the time the simulator
-reports for them is not. A round's messages are kept once and every node
+distinct one once and gives every node the result (decision 18 in
+docs/design.md; `--no-memo` checks everything at every node): the counts
+of checks are the network's, the time the simulator reports for them is
+not. A round's messages are kept once and every node
 reads them (decision 19), and `--threads k` runs a round's nodes on `k`
 threads (decision 20; `threads` in an experiment file does the same for
 `run.py` and `crossover.py`); neither changes a result. `eval/compare_sims.py`

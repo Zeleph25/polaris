@@ -16,8 +16,9 @@
 //!
 //! Every node checks the same signatures on the same bytes, so when the
 //! process has the verification memo on ([`polaris_crypto::memo`], turned
-//! on by `polaris sim`), the driver clears it at the start of every round
-//! and the first node to check a signature does the work for all of them.
+//! on by `polaris sim`), the first node to check a signature does the work
+//! for all of them; the driver empties the memo once it holds more than
+//! [`MEMO_LIMIT`] results, which keeps it under a few hundred megabytes.
 //!
 //! Within a round the nodes are independent: every honest node reads its
 //! view and writes its own outbox, and every adversary does the same with
@@ -29,6 +30,9 @@ use polaris_core::{Ctx, Dest, Metrics, NodeId, Outgoing, Params, Round, RoundMac
 
 use crate::adversary::{Adversary, HonestSend};
 use crate::transcript::{Entry, Transcript};
+
+/// Results the verification memo may hold before the driver empties it.
+pub const MEMO_LIMIT: usize = 1 << 22;
 
 /// Everything a node received in one round, in sender-id order.
 pub type Inbox<'a, M> = Vec<(NodeId, &'a <M as RoundMachine>::Msg)>;
@@ -151,7 +155,7 @@ impl<M: RoundMachine> Simulator<M> {
         }
         let r = self.round;
         if polaris_crypto::memo::is_enabled() {
-            polaris_crypto::memo::clear();
+            polaris_crypto::memo::trim(MEMO_LIMIT);
         }
         let n = self.params.n;
         let sent = &self.sent;
