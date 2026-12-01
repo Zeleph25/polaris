@@ -9,7 +9,7 @@ use ed25519_dalek::{Signature, Signer};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use crate::{hex, signing_input};
+use crate::{hex, memo, signing_input};
 
 pub const SIG_LEN: usize = 64;
 pub const SEED_LEN: usize = 32;
@@ -30,11 +30,30 @@ pub fn sign(sk: &SigningKey, tag: &[u8], run_id: u64, body: &[u8]) -> Sig {
 }
 
 pub fn verify(pk: &VerifyingKey, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {
+    if memo::is_enabled() {
+        return memo::or_check(memo_key(pk, tag, run_id, body, sig), || {
+            verify_now(pk, tag, run_id, body, sig)
+        });
+    }
+    verify_now(pk, tag, run_id, body, sig)
+}
+
+fn verify_now(pk: &VerifyingKey, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {
     pk.verify_strict(
         &signing_input(tag, run_id, body),
         &Signature::from_bytes(&sig.0),
     )
     .is_ok()
+}
+
+fn memo_key(pk: &VerifyingKey, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> [u8; 32] {
+    memo::Key::new("ed25519")
+        .part(pk.as_bytes())
+        .part(tag)
+        .part(&run_id.to_le_bytes())
+        .part(body)
+        .part(&sig.0)
+        .finish()
 }
 
 /// One signature of a batch.
@@ -50,6 +69,45 @@ pub struct Item<'a> {
 /// Verifies every item in one batch equation; on failure, falls back to
 /// one-by-one verification and returns the indices that fail.
 pub fn verify_batch(items: &[Item<'_>]) -> Result<(), Vec<usize>> {
+    if !memo::is_enabled() {
+        return verify_batch_now(items);
+    }
+    // Items with a known result stay out of the batch; the rest go through
+    // it, or one by one if one of the known results already fails it.
+    let keys: Vec<[u8; 32]> = items
+        .iter()
+        .map(|it| memo_key(it.pk, it.tag, it.run_id, it.body, it.sig))
+        .collect();
+    let known: Vec<Option<bool>> = keys.iter().map(memo::lookup).collect();
+    let mut bad: Vec<usize> = (0..items.len())
+        .filter(|&i| known[i] == Some(false))
+        .collect();
+    let unknown: Vec<usize> = (0..items.len()).filter(|&i| known[i].is_none()).collect();
+    if bad.is_empty() {
+        let batch: Vec<Item<'_>> = unknown.iter().map(|&i| items[i]).collect();
+        if verify_batch_now(&batch).is_ok() {
+            for &i in &unknown {
+                memo::record(keys[i], true);
+            }
+            return Ok(());
+        }
+    }
+    for &i in &unknown {
+        let it = &items[i];
+        if !memo::or_check(keys[i], || {
+            verify_now(it.pk, it.tag, it.run_id, it.body, it.sig)
+        }) {
+            bad.push(i);
+        }
+    }
+    if bad.is_empty() {
+        return Ok(());
+    }
+    bad.sort_unstable();
+    Err(bad)
+}
+
+fn verify_batch_now(items: &[Item<'_>]) -> Result<(), Vec<usize>> {
     if items.is_empty() {
         return Ok(());
     }
@@ -69,7 +127,7 @@ pub fn verify_batch(items: &[Item<'_>]) -> Result<(), Vec<usize>> {
     let bad: Vec<usize> = items
         .iter()
         .enumerate()
-        .filter(|(_, it)| !verify(it.pk, it.tag, it.run_id, it.body, it.sig))
+        .filter(|(_, it)| !verify_now(it.pk, it.tag, it.run_id, it.body, it.sig))
         .map(|(i, _)| i)
         .collect();
     Err(bad)

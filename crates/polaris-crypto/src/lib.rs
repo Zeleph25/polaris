@@ -8,6 +8,8 @@
 //!   proofs of possession, and per-message multi-signatures with an n-bit
 //!   signer set; accusations only, because those are what gets aggregated
 //!   into a LearnOrExpose proof.
+//! - [`memo`]: a table of verification results for the simulator, which
+//!   runs every node in one process.
 //! - [`prf`]: HMAC-SHA-256 keyed by the common random string; leader election.
 //! - [`keyring`]: the bulletin-board key file written by `keygen` and loaded
 //!   by every node, and a node's own secrets.
@@ -23,6 +25,7 @@ mod fixed_bytes;
 pub mod hash;
 pub mod hex;
 pub mod keyring;
+pub mod memo;
 pub mod prf;
 
 /// The bytes a signature covers: `tag || run_id || len(body) || body`.

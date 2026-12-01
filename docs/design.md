@@ -586,6 +586,44 @@ that record it.
     round, and rarely under attack. Other spacings, such as the `c = R / 2`
     of the tests, hit the window more often.
 
+18. **The simulator checks each distinct signature once per round.** On the
+    network every node verifies what it receives; in the simulator all `n`
+    nodes live in one process and verify the same signatures on the same
+    bytes, the Byzantine nodes included, since the protocol adversaries run
+    the honest machine inside. Profiled at `n = 16, t = 12` under the WXSD
+    adversary, n parallel WXSD spent 94% of its time verifying, 85% of that
+    on the Byzantine side.
+
+    *The change.* `polaris_crypto::memo` is a table of verification results
+    keyed by a digest of everything a check depends on: the public keys, the
+    domain tag, the run id, the body and the signature, so a hit is the
+    result the check would compute. `ed25519::verify` and `verify_batch`,
+    `bls::Public::verify`, `MultiSig::verify` and `MultiSig::aggregate` look
+    it up when it is on. `polaris sim` turns it on; the simulator clears it
+    at the start of every round, which bounds it to one round's distinct
+    checks, since the redundancy is the `n` recipients of one message
+    checking it in the same round. A batch verification excludes the items
+    whose result is known and records the rest; nothing is ever inferred
+    from one check about another (an aggregate that passes says nothing
+    about its parts alone).
+
+    *What it keeps.* Rounds, messages, bytes, outputs, tags and the counts
+    of checks: a hit is counted as a check by the caller, as before. What
+    changes is the time a simulator run reports for verification
+    (`sig_verify_ns`), which now measures lookups; it was never a
+    measurement there. The network runner does not use the table.
+    `eval/compare_sims.py` runs a reference binary and the new one over
+    every protocol, broadcast and adversary at `n = 6` and `8` and diffs
+    every file they write apart from that time; `tests/sim_matches_network.rs`
+    still compares the simulator with the TCP runner.
+
+    *What it measures.* The profiled run goes from 133 s to 34 s on a 2-core
+    machine. What is left is one pairing per BLS group that differs from
+    node to node: `check_bls_votes` aggregates the votes a node has not
+    verified yet, and that set depends on the node's history, so those
+    aggregates miss; the fallback checks of single parts, the accusation
+    aggregates and the commit evidence hit.
+
 ## Testing
 
 - Unit and property tests per crate (`cargo test --workspace`).

@@ -8,6 +8,12 @@
 //! protocol-specific one from [`crate::adversaries`]. Honest nodes get the
 //! same `node-<i>` files as on the network, with an empty transcript;
 //! Byzantine nodes get none, and `byzantine.json` lists them.
+//!
+//! The run turns on the verification memo of `polaris_crypto::memo`: every
+//! node checks the same signatures, and here they all live in one process.
+//! The counts of checks are the same as on the network; the time spent on
+//! them is not, and the summary's `sig_verify_ns` of a simulator run says
+//! how long the lookups took.
 
 use std::path::Path;
 use std::time::Duration;
@@ -151,6 +157,7 @@ where
             )
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    polaris_crypto::memo::enable(true);
     let mut sim = Simulator::new(params, spec.run_id, nodes)?.with_transcript(false);
     sim.run_until_decided(spec.max_rounds)
         .context("the simulator stalled")?;

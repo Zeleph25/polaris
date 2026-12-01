@@ -7,6 +7,11 @@
 //! Nothing is lost or delayed: synchrony holds exactly, so an honest node's
 //! behavior depends only on the inputs and the adversary, and two runs with
 //! the same inputs give the same transcript.
+//!
+//! Every node checks the same signatures on the same bytes, so when the
+//! process has the verification memo on ([`polaris_crypto::memo`], turned
+//! on by `polaris sim`), the driver clears it at the start of every round
+//! and the first node to check a signature does the work for all of them.
 
 use polaris_core::{Ctx, Dest, Metrics, NodeId, Outgoing, Params, Round, RoundMachine, wire};
 
@@ -120,6 +125,9 @@ impl<M: RoundMachine> Simulator<M> {
             self.deliver(self.round, outboxes);
         }
         let r = self.round;
+        if polaris_crypto::memo::is_enabled() {
+            polaris_crypto::memo::clear();
+        }
         let inboxes: Vec<Vec<(NodeId, M::Msg)>> =
             self.inboxes.iter_mut().map(std::mem::take).collect();
         let mut outboxes: Vec<Vec<Outgoing<M::Msg>>> =

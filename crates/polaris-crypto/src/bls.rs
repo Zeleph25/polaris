@@ -14,7 +14,7 @@ use blst::min_sig::{AggregatePublicKey, AggregateSignature, PublicKey, SecretKey
 use polaris_core::{NodeId, NodeSet};
 use serde::{Deserialize, Serialize};
 
-use crate::{domain, hex, signing_input};
+use crate::{domain, hex, memo, signing_input};
 
 pub const PK_LEN: usize = 96;
 pub const SIG_LEN: usize = 48;
@@ -52,7 +52,11 @@ impl Secret {
     }
 
     pub fn public(&self) -> Public {
-        Public(self.0.sk_to_pk())
+        let pk = self.0.sk_to_pk();
+        Public {
+            bytes: pk.compress(),
+            pk,
+        }
     }
 
     pub fn sign(&self, tag: &[u8], run_id: u64, body: &[u8]) -> Sig {
@@ -77,22 +81,42 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// A public key that passed the subgroup check.
+/// A public key that passed the subgroup check, with its compressed form,
+/// which names it in memo keys and comparisons without a compression.
 #[derive(Clone, Copy)]
-pub struct Public(PublicKey);
+pub struct Public {
+    pk: PublicKey,
+    bytes: [u8; PK_LEN],
+}
 
 impl Public {
     pub fn to_bytes(&self) -> [u8; PK_LEN] {
-        self.0.compress()
+        self.bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BlsError> {
-        PublicKey::key_validate(bytes)
-            .map(Self)
-            .map_err(BlsError::Encoding)
+        let pk = PublicKey::key_validate(bytes).map_err(BlsError::Encoding)?;
+        Ok(Self {
+            pk,
+            bytes: pk.compress(),
+        })
     }
 
     pub fn verify(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {
+        if memo::is_enabled() {
+            let key = memo::Key::new("bls")
+                .part(&self.bytes)
+                .part(tag)
+                .part(&run_id.to_le_bytes())
+                .part(body)
+                .part(&sig.0)
+                .finish();
+            return memo::or_check(key, || self.verify_now(tag, run_id, body, sig));
+        }
+        self.verify_now(tag, run_id, body, sig)
+    }
+
+    fn verify_now(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {
         let Ok(s) = Signature::from_bytes(&sig.0) else {
             return false;
         };
@@ -101,7 +125,7 @@ impl Public {
             &signing_input(tag, run_id, body),
             domain::BLS_DST,
             &[],
-            &self.0,
+            &self.pk,
             false,
         ) == BLST_ERROR::BLST_SUCCESS
     }
@@ -110,20 +134,14 @@ impl Public {
         let Ok(s) = Signature::from_bytes(&pop.0) else {
             return false;
         };
-        s.verify(
-            true,
-            &self.to_bytes(),
-            domain::BLS_POP_DST,
-            &[],
-            &self.0,
-            false,
-        ) == BLST_ERROR::BLST_SUCCESS
+        s.verify(true, &self.bytes, domain::BLS_POP_DST, &[], &self.pk, false)
+            == BLST_ERROR::BLST_SUCCESS
     }
 }
 
 impl PartialEq for Public {
     fn eq(&self, other: &Self) -> bool {
-        self.to_bytes() == other.to_bytes()
+        self.bytes == other.bytes
     }
 }
 impl Eq for Public {}
@@ -160,6 +178,31 @@ impl MultiSig {
         n: usize,
         parts: impl IntoIterator<Item = (NodeId, Sig)>,
     ) -> Result<Self, BlsError> {
+        if !memo::is_enabled() {
+            return Self::aggregate_now(n, parts);
+        }
+        let parts: Vec<(NodeId, Sig)> = parts.into_iter().collect();
+        let mut key = memo::Key::new("bls-aggregate").part(&(n as u64).to_le_bytes());
+        for (id, sig) in &parts {
+            key = key.part(&id.to_le_bytes()).part(&sig.0);
+        }
+        let key = key.finish();
+        if let Some(bytes) = memo::lookup_value(&key)
+            && let Ok(ms) = polaris_core::wire::decode::<Self>(&bytes)
+        {
+            return Ok(ms);
+        }
+        let ms = Self::aggregate_now(n, parts)?;
+        if let Ok(bytes) = polaris_core::wire::encode(&ms) {
+            memo::record_value(key, bytes);
+        }
+        Ok(ms)
+    }
+
+    fn aggregate_now(
+        n: usize,
+        parts: impl IntoIterator<Item = (NodeId, Sig)>,
+    ) -> Result<Self, BlsError> {
         let mut signers = NodeSet::empty(n);
         let mut sigs = Vec::new();
         for (id, sig) in parts {
@@ -187,10 +230,27 @@ impl MultiSig {
         if self.signers.universe() != keys.len() || self.signers.is_empty() {
             return false;
         }
+        if memo::is_enabled() {
+            let mut key = memo::Key::new("bls-multisig").part(&(keys.len() as u64).to_le_bytes());
+            for i in self.signers.iter() {
+                key = key.part(&i.to_le_bytes()).part(&keys[usize::from(i)].bytes);
+            }
+            let key = key
+                .part(tag)
+                .part(&run_id.to_le_bytes())
+                .part(body)
+                .part(&self.sig.0)
+                .finish();
+            return memo::or_check(key, || self.verify_now(keys, tag, run_id, body));
+        }
+        self.verify_now(keys, tag, run_id, body)
+    }
+
+    fn verify_now(&self, keys: &[Public], tag: &[u8], run_id: u64, body: &[u8]) -> bool {
         let pks: Vec<&PublicKey> = self
             .signers
             .iter()
-            .map(|i| &keys[usize::from(i)].0)
+            .map(|i| &keys[usize::from(i)].pk)
             .collect();
         let Ok(agg) = AggregatePublicKey::aggregate(&pks, false) else {
             return false;

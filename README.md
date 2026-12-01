@@ -48,6 +48,7 @@ polaris/                   root package: the node binary
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
     crossover_report.py    the crossover ratios with bootstrap intervals, and the figure
+    compare_sims.py        checks that two binaries give the same simulator results
     round_search.py        the shortest round length at which network runs keep up
     honest_majority.py     Apollo and Sync HotStuff on loopback, next to polaris
     check_hosts.py         checks the ssh hosts of an experiment file before a run
@@ -306,10 +307,18 @@ equivocate, attach BLS parts that do not verify or vote late, committers
 attach evidence that does not verify or commit late, and garbage-signed
 copies of seen messages are flooded); honest nodes get the same files as on the network, and the
 simulator counts rounds, messages, bytes and signature work exactly, so
-only wall-clock time is missing from those rows:
+only wall-clock time is missing from those rows. Every node in the
+simulator checks the same signatures, so `polaris sim` checks each
+distinct one once per round and gives the other nodes the result
+(decision 18 in docs/design.md): the counts of checks are the network's,
+the time the simulator reports for them is not. `eval/compare_sims.py`
+runs two binaries over every protocol and adversary at small n and diffs
+everything they write but that time, which is how a change to the
+simulator is shown to leave the results alone:
 
 ```
 cargo run --release -- sim --protocol ic --broadcast wxsd --n 32 --t 16 --adversary mixed --seed 1 --out runs/sim
+python3 eval/compare_sims.py --old /path/to/reference/polaris --new target/release/polaris
 ```
 
 The matrix as shipped (n up to 32, three repetitions, 500 ms rounds, the
