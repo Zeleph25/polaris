@@ -268,6 +268,21 @@ impl RoundMachine for LearnOrExpose {
 
         // Line 16: G = MakeGraph(Acc). Lines 17-19: expose the disconnected.
         let graph = self.acc.graph(params);
+        // The distance-growth invariant of the proof of Progress: a party still
+        // unresolved in round r is at distance at least r, because this node
+        // accused everything within r - 1 of it in the rounds before. With a
+        // diameter of at most R - 1, round R leaves nothing unresolved. The
+        // node itself is unresolved only inside a test adversary that starts
+        // its honest copy without its own entry.
+        debug_assert!(
+            {
+                let dist = graph.distances_from(me);
+                self.unresolved
+                    .iter()
+                    .all(|j| j == me || dist[usize::from(j)].is_none_or(|d| d >= r))
+            },
+            "node {me}: an unresolved party within distance {r} in round {r}"
+        );
         let reach = graph.component(me);
         for j in self.unresolved.iter().collect::<Vec<_>>() {
             if !reach.contains(j) {
