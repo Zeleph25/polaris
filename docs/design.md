@@ -226,7 +226,9 @@ that record it.
    honest nodes and the adversary accusing all of them, two honest nodes
    share only `n - t - 2` other neighbors, so the open rule prunes the
    honest clique itself and an honest node can be exposed; the test
-   `open_rule_breaks_the_honest_clique` records this. With closed
+   `open_rule_breaks_the_honest_clique` records this, and
+   `printed_rule_exposes_an_honest_node` (tests/attacks.rs) shows every
+   honest verifier but the exposed node accepting such a vector. With closed
    neighborhoods the honest clique (size at least `n - t`) always survives.
    The proof of Claim 2 uses only `N[v_i] inter N[v_{i+1}]` being contained
    in `D_i union D_{i+1}`, so the diameter bound `ceil(2n / (n - t))` is
@@ -763,6 +765,14 @@ that record it.
   seeds the distributions need. In debug builds LearnOrExpose asserts the
   distance-growth invariant of the proof of its Progress: a party still
   unresolved in round `r` is at distance at least `r`.
+- Attacks on the proofs (README, "Attacking the proofs"): against Lemma
+  6.1, a chain of cliques that exposes its hidden node at round `R - 2`,
+  a Byzantine leader's edits of a valid output, and the printed rule of
+  Algorithm 3 accepting an exposed honest node; against Theorem 5.1
+  through the compiler, `split-disclose`, `crafting-leader` and
+  `boundary-commit` (`src/adversaries.rs`, `tests/attacks.rs`,
+  `eval/attacks.toml`). The sweep also runs with non-leaders returning
+  early, as Algorithm 2 is printed.
 
 ## Next
 

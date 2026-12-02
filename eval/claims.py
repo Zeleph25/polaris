@@ -20,7 +20,10 @@ leader is accepted (progress and the broadcast's validity); honest nodes
 agree on the outcome of every completed view (Claim 1); with pipelined
 views, the round at which the last honest node halts is at most
 1 + U* c + R + Delta_sim + max over the views u <= U* of the broadcast's
-rounds in view u, and at most ceil(latency / c) views started.
+rounds in view u, and at most ceil(latency / c) views started. Under the
+crafting leader of eval/attacks.toml, every completed view a Byzantine
+node led is invalid when odd (it exposed an honest node) and accepted when
+even (a Byzantine one).
 
 Per cell: the share of honest leaders over the first --views views of every
 seed against (n - t) / n (the fairness of the election, Module 2) and the
@@ -142,7 +145,7 @@ def check_run(run):
         "validity": all(v["valid"] for v in nodes.values()) if all(v["valid"] is not None for v in nodes.values()) else None,
         "skew": max(decisions) - min(decisions) <= skew,
         "same_view": None, "first_honest": None, "honest_accepted": None,
-        "acceptance": None, "latency": None, "views": None,
+        "acceptance": None, "latency": None, "views": None, "crafted": None,
     }
     facts = {"decision": max(decisions), "latency": max(decisions) + skew, "c": c, "R": R, "skew": skew}
     if not ic:
@@ -179,6 +182,12 @@ def check_run(run):
             res["first_honest"] = x is None or u_star <= x
         res["honest_accepted"] = all(completed[v] == "accepted" for v in completed
                                      if v <= len(leaders) and leaders[v - 1] in honest)
+        # Under the crafting leader (eval/attacks.toml), a Byzantine leader's
+        # view exposes an honest node when odd, a Byzantine one when even.
+        if meta.get("adversary") == "crafting-leader":
+            res["crafted"] = all(
+                completed[v] == ("invalid" if v % 2 else "accepted")
+                for v in completed if v <= len(leaders) and leaders[v - 1] not in honest)
 
     # The broadcast's rounds in each completed view, the largest over the honest nodes.
     bb = {}
@@ -204,6 +213,7 @@ CHECKS = [
     ("acceptance", "Claim 1"),
     ("latency", "latency bound"),
     ("views", "views <= ceil(lat / c)"),
+    ("crafted", "crafted views"),
 ]
 
 

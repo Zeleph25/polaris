@@ -31,7 +31,7 @@ polaris/                   root package: the node binary
     config.rs              per-node TOML configuration
     local.rs               an n-node cluster in one process, checked against the simulator
     sim.rs                 runs under attack in the simulator, written out like network runs
-    adversaries.rs         the Dolev-Strong and WXSD adversaries
+    adversaries.rs         the Dolev-Strong and WXSD adversaries, and the attacks on the compiler
   crates/
     polaris-core/          NodeId, Round, Params, NodeSet, wire encoding, RoundMachine, Metrics
     polaris-crypto/        Ed25519 (batch verify), BLS12-381 multi-signatures with proofs of
@@ -44,7 +44,8 @@ polaris/                   root package: the node binary
     matrix.toml            the experiments on one host; hosts.toml the same across ssh hosts,
                            threads.toml the worker-thread comparison, crossover.toml the
                            compiler against n parallel WXSD under attack, claims.toml the
-                           seeds the paper's latency claims need
+                           seeds the paper's latency claims need, attacks.toml the attacks
+                           on the compiler at the campaign's sizes
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
@@ -90,8 +91,11 @@ fixed adversary suite: silent nodes, withheld and late disclosures, nodes
 that never forward, Byzantine nodes accusing every honest node every round,
 floods of forged accusations, and a Byzantine leader trying forged vectors.
 `crates/polaris-proto/tests/robustness.rs` draws the Byzantine set and each
-Byzantine node's behavior from a seed. The small sweep is part of
-`cargo test`; the full one is ignored by default:
+Byzantine node's behavior from a seed, from the eight behaviors of
+`tests/common/mod.rs`, which `crates/polaris-proto/tests/attacks.rs` and
+`tests/attacks.rs` complement with adversaries aimed at the proofs
+("Attacking the proofs" below). The small sweep is part of `cargo test`;
+the full one is ignored by default:
 
 ```
 cargo test -p polaris-proto --release --test robustness -- --ignored --nocapture
@@ -634,6 +638,56 @@ In debug builds, LearnOrExpose asserts the invariant the proof of its
 Progress rests on: a party still unresolved in round `r` is at distance at
 least `r` from the node, so `R` rounds, one more than the diameter, leave
 nothing unresolved. Every debug test runs under it.
+
+#### Attacking the proofs
+
+Random misbehavior is what the campaign does at scale; the attacks aim at
+the step each proof leans on, and every test states what that step
+predicts. `crates/polaris-proto/tests/attacks.rs` attacks Lemma 6.1:
+
+- A chain of cliques, the layering the diameter bound of Claim 2 allows:
+  `t` Byzantine nodes in cliques whose consecutive pairs hold exactly
+  `n - t` nodes, the hidden one in the last, each clique accusing every
+  clique but its neighbors. The honest nodes cut one clique per round and
+  expose the hidden node at round `2t / (n - t) + 1`, which is `R - 2` at
+  every size of the campaign (and 10 of `R = 21` at `n = 10, t = 9`, where
+  the bound `2n / (n - t)` is twice the longest path): `R` holds with one
+  round to spare beyond its `+ 1`.
+- A Byzantine leader's edits of a valid output: an exposed or altered
+  honest entry is rejected by every honest verifier, an exposed Byzantine
+  node that disclosed or a re-signed Byzantine value is accepted by every
+  one, and all agree, as Output Soundness and Transferability say.
+- The same exposed honest entry under Algorithm 3 as printed, with open
+  neighborhoods: every honest verifier but the exposed node accepts it,
+  so the printed rule breaks both Soundness and Transferability; this is
+  the counterexample behind deviation 1 of docs/design.md.
+
+The sweep's random adversaries also include three that make the honest
+nodes' accusation sets differ until forwarded (a disclosure to half of
+them, an accusation told to one of them, replays), against the one round
+of lag that the proof of Claim 1 allows, and it runs once more with
+non-leaders returning early, as Algorithm 2 is printed (deviation 2).
+
+`tests/attacks.rs` and `eval/attacks.toml` attack Theorem 5.1 through the
+compiler over WXSD, with three adversaries of `src/adversaries.rs`:
+`split-disclose` signs two inputs and discloses one to each half of the
+nodes (Honest Input Agreement covers honest coordinates only, so the
+decision must still hold every honest input); `crafting-leader` proposes
+an edited vector in every view it leads, exposing an honest node in odd
+views and a Byzantine node that disclosed in even views, so every view a
+Byzantine node led must end invalid or accepted by its parity, at every
+honest node (Soundness, Transferability, Claim 1 of the proof);
+`boundary-commit` releases its commits, with valid evidence, to half of
+the nodes in the last two TrustCast rounds of the commit phase, so honest
+decisions must stay within `Delta_sim = 1` and every honest node must
+decide. The tests run them at `n = 8` and `16`; the matrix runs them at
+the campaign's sizes with 20 seeds, and `eval/claims.py` checks the
+outcome of every crafted view along with the other claims:
+
+```
+python3 eval/crossover.py eval/attacks.toml --out eval/results/attacks --jobs 48 --reserve-gb 32
+python3 eval/claims.py eval/results/attacks
+```
 
 ## Conventions
 

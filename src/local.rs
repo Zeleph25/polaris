@@ -16,7 +16,8 @@ use polaris_proto::parallel::Parallel;
 use polaris_sim::{Adversary, Node, Simulator, Transcript};
 use rand_chacha::ChaCha12Rng;
 
-use crate::adversaries::{DsChaos, WxsdChaos};
+use crate::adversaries::{BoundaryCommit, CraftingLeader, DsChaos, SplitDisclose, WxsdChaos};
+use crate::sim::AdversaryKind;
 use serde::Serialize;
 
 use crate::net::Transport;
@@ -64,6 +65,18 @@ pub trait Machines: Send + Sync {
         _keyring: &Arc<Keyring>,
         _keys: &NodeKeys,
         _rng: ChaCha12Rng,
+    ) -> Option<Box<dyn Adversary<Self::M>>> {
+        None
+    }
+
+    /// One of the attacks on the compiler over WXSD (`SplitDisclose`,
+    /// `CraftingLeader`, `BoundaryCommit`), if this is that protocol.
+    fn ic_attack(
+        &self,
+        _kind: AdversaryKind,
+        _keyring: &Arc<Keyring>,
+        _keys: &NodeKeys,
+        _byzantine: &[Arc<NodeKeys>],
     ) -> Option<Box<dyn Adversary<Self::M>>> {
         None
     }
@@ -172,6 +185,37 @@ impl Machines for IcWxsdMachines {
             keyring.n(),
             rng,
         )))
+    }
+
+    fn ic_attack(
+        &self,
+        kind: AdversaryKind,
+        keyring: &Arc<Keyring>,
+        keys: &NodeKeys,
+        byzantine: &[Arc<NodeKeys>],
+    ) -> Option<Box<dyn Adversary<Self::M>>> {
+        let inner = self.make(keyring, keys);
+        let keys = Arc::new(keys.clone());
+        let n = keyring.n();
+        Some(match kind {
+            AdversaryKind::SplitDisclose => {
+                Box::new(SplitDisclose::new(inner, keys, keyring.run_id, n))
+            }
+            AdversaryKind::CraftingLeader => Box::new(CraftingLeader::new(
+                inner,
+                keys,
+                byzantine.to_vec(),
+                keyring.run_id,
+                n,
+            )),
+            AdversaryKind::BoundaryCommit => Box::new(BoundaryCommit::new(
+                inner,
+                keys,
+                n,
+                keyring.params.diameter_bound(),
+            )),
+            _ => return None,
+        })
     }
 }
 

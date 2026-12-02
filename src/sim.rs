@@ -51,6 +51,17 @@ pub enum AdversaryKind {
     /// does not verify or commit late, and every Byzantine node sends one
     /// garbage-signed message per instance and round.
     WxsdChaos,
+    /// Compiler over WXSD only: each Byzantine node signs two inputs and
+    /// discloses one to each half of the nodes; honest otherwise.
+    SplitDisclose,
+    /// Compiler over WXSD only: as a leader, each Byzantine node proposes an
+    /// edited vector, exposing an honest node in odd views and a Byzantine
+    /// one that disclosed in even views; honest otherwise.
+    CraftingLeader,
+    /// Compiler over WXSD only: each Byzantine node releases its commits to
+    /// half of the nodes, in the last rounds of the commit phase; honest
+    /// otherwise.
+    BoundaryCommit,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +115,14 @@ fn make_node<F: Machines>(
                 .wxsd_adversary(kr, keys, own)
                 .map(Node::Byzantine)
                 .context("the wxsd-chaos adversary needs a protocol over WXSD");
+        }
+        AdversaryKind::SplitDisclose
+        | AdversaryKind::CraftingLeader
+        | AdversaryKind::BoundaryCommit => {
+            return machines
+                .ic_attack(kind, kr, keys, byzantine_keys)
+                .map(Node::Byzantine)
+                .with_context(|| format!("the {kind:?} adversary needs the compiler over WXSD"));
         }
     };
     if silent {

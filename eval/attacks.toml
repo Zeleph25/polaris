@@ -1,0 +1,47 @@
+# The attacks on the compiler over WXSD (src/adversaries.rs, tests/attacks.rs)
+# at the campaign's sizes, every Byzantine node playing: each Byzantine node
+# signs two inputs (split-disclose), proposes an edited vector as a leader
+# (crafting-leader), or releases its commits to half of the nodes in the
+# last rounds of the commit phase (boundary-commit). eval/claims.py reads
+# the results: every check must pass, and under crafting-leader every view
+# a Byzantine node led must end invalid (odd views) or accepted (even).
+#
+#   python3 eval/crossover.py eval/attacks.toml --out eval/results/attacks --jobs 48 --reserve-gb 32
+#   python3 eval/claims.py eval/results/attacks
+
+[defaults]
+reps = 20
+max_rounds = 5000
+
+[[experiment]]
+name = "split-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "split-disclose"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "crafting-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "crafting-leader"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "boundary-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "boundary-commit"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
