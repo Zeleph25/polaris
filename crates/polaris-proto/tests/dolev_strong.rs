@@ -349,7 +349,7 @@ impl Adversary<DolevStrong> for Chaos {
         let seen: Vec<&DsMsg> = inbox
             .iter()
             .map(|(_, m)| *m)
-            .chain(honest_sends.iter().map(|h| &h.msg.msg))
+            .chain(honest_sends.iter().map(|h| h.msg))
             .collect();
         for m in seen {
             if m.chain.iter().any(|l| l.signer == self.keys.id) || !self.rng.random_bool(0.6) {

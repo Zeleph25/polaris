@@ -35,6 +35,7 @@ fn check<F: Machines>(
                 run_id: 7,
                 threads: 1,
                 memo: true,
+                distinct: true,
             },
             machines,
         )

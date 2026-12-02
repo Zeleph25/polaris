@@ -1,7 +1,8 @@
-//! The simulator's results do not depend on how many threads run a round
-//! or on whether signatures are checked once per round or at every node:
-//! the same seed gives the same metrics, per-view tags and outputs. One
-//! test, run in sequence, because the memo is a setting of the process.
+//! The simulator's results do not depend on how many threads run a round,
+//! on whether signatures are checked once per round or at every node, or
+//! on whether a node's inbox holds each distinct message once or every
+//! copy: the same seed gives the same metrics, per-view tags and outputs.
+//! One test, run in sequence, because the memo is a setting of the process.
 
 use polaris::local::{IcMachines, IcWxsdMachines, Machines, ParallelWxsdMachines};
 use polaris::sim::{AdversaryKind, SimSpec, run_sim};
@@ -10,7 +11,8 @@ use polaris_proto::bb::wxsd::WxsdConfig;
 use polaris_proto::compiler::CompilerConfig;
 
 /// Everything a run writes about a node, apart from the time spent
-/// verifying signatures, which the memo changes.
+/// verifying signatures, which the memo changes, and the count of
+/// signature checks, which the copies a node sees change.
 fn records<O: serde::Serialize>(outcomes: &[polaris::runner::Outcome<O>]) -> Vec<String> {
     let mut lines = Vec::new();
     for o in outcomes {
@@ -20,6 +22,10 @@ fn records<O: serde::Serialize>(outcomes: &[polaris::runner::Outcome<O>]) -> Vec
                 .as_object_mut()
                 .expect("an object")
                 .remove("sig_verify_ns");
+            value
+                .as_object_mut()
+                .expect("an object")
+                .remove("sig_verifies");
             lines.push(value.to_string());
         }
         lines.push(serde_json::to_string(&o.output).expect("serializes"));
@@ -35,6 +41,7 @@ fn run<F>(
     adversary: AdversaryKind,
     threads: usize,
     memo: bool,
+    distinct: bool,
 ) -> Vec<String>
 where
     F: Machines,
@@ -51,6 +58,7 @@ where
             run_id: 1,
             threads,
             memo,
+            distinct,
         },
         machines,
     )
@@ -65,18 +73,24 @@ where
     F: Machines,
     <F::M as RoundMachine>::Output: Clone + serde::Serialize,
 {
-    let reference = run(machines, n, t, adversary, 1, false);
-    for (threads, memo) in [(1, true), (3, true), (3, false), (n, true)] {
-        let other = run(machines, n, t, adversary, threads, memo);
+    let reference = run(machines, n, t, adversary, 1, false, false);
+    for (threads, memo, distinct) in [
+        (1, true, false),
+        (1, false, true),
+        (3, true, true),
+        (3, false, false),
+        (n, true, true),
+    ] {
+        let other = run(machines, n, t, adversary, threads, memo, distinct);
         assert_eq!(
             reference, other,
-            "{adversary:?} n={n} t={t}: threads {threads}, memo {memo} changed the results"
+            "{adversary:?} n={n} t={t}: threads {threads}, memo {memo}, distinct {distinct} changed the results"
         );
     }
 }
 
 #[test]
-fn threads_and_memo_leave_the_results_alone() {
+fn threads_memo_and_distinct_delivery_leave_the_results_alone() {
     let (n, t) = (8, 6);
     let params = Params::new(n, t).unwrap();
     check(

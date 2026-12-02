@@ -10,11 +10,12 @@ WXSD, with and without aggregated votes, shared accusations, shared
 disclosures and sequential views, the signed echo, and every adversary
 that applies), then compares what the runs wrote: the Byzantine set, every
 honest node's output and decision round, and every record of its metrics
-file (rounds, messages, bytes, late messages, signature checks and the
-per-view tags), apart from the nanoseconds spent verifying, which the
-simulator's memo changes. --new-args passes extra options to the new
-binary only, for example --threads. Exits nonzero on any difference and
-prints the first one of each run.
+file (rounds, messages, bytes, late messages and the per-view tags),
+apart from the signature checks and the nanoseconds spent on them, which
+the simulator's memo and the copies a node sees change. --new-args passes
+extra options to the new binary only, for example --threads or
+--every-copy. Exits nonzero on any difference and prints the first one of
+each run.
 """
 
 import argparse
@@ -23,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-IGNORED_METRICS = {"sig_verify_ns"}
+IGNORED_METRICS = {"sig_verify_ns", "sig_verifies"}
 IGNORED_OUTPUT = {"resources", "ran_for_ms", "decided_after_ms", "worker_threads"}
 
 IC_DS = ["--protocol", "ic", "--broadcast", "dolev-strong"]

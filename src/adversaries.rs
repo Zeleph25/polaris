@@ -114,11 +114,8 @@ impl<M> DsChaos<M> {
         NodeSet::from_iter(n, (0..n as NodeId).filter(|_| self.rng.random_bool(0.5)))
     }
 
-    fn scatter<T: Clone>(&mut self, msg: T) -> Vec<Outgoing<T>> {
-        self.subset()
-            .iter()
-            .map(|j| Outgoing::to(j, msg.clone()))
-            .collect()
+    fn scatter<T>(&mut self, msg: T) -> Outgoing<T> {
+        Outgoing::to_set(self.subset(), msg)
     }
 
     fn byzantine_key(&self, id: NodeId) -> Option<&Arc<NodeKeys>> {
@@ -163,14 +160,13 @@ impl<M> DsChaos<M> {
             if ds.chain.len() == 1 && ds.chain[0].signer == self.keys.id {
                 for _ in 0..3 {
                     if let Some(fake) = self.fabricate(instance, self.keys.id, 1) {
-                        result.extend(self.scatter(T::wrap(instance, fake)));
+                        result.push(self.scatter(T::wrap(instance, fake)));
                     }
                 }
             } else {
-                let msg = o.msg.clone();
                 match o.to {
-                    Dest::All => result.extend(self.scatter(msg)),
-                    Dest::One(_) => result.push(o),
+                    Dest::All => result.push(self.scatter(o.msg)),
+                    Dest::One(_) | Dest::Set(_) => result.push(o),
                 }
             }
         }
@@ -205,13 +201,13 @@ impl<M> DsChaos<M> {
                 if self.rng.random_bool(0.2) {
                     ext.chain.last_mut().expect("pushed").sig = Sig([9; 64]);
                 }
-                out.extend(self.scatter(T::wrap(instance, ext)));
+                out.push(self.scatter(T::wrap(instance, ext)));
             }
             if let Some(fake) = self.fabricate(instance, sender, len) {
-                out.extend(self.scatter(T::wrap(instance, fake)));
+                out.push(self.scatter(T::wrap(instance, fake)));
             }
             let forged = self.forge(instance, sender, len);
-            out.extend(self.scatter(T::wrap(instance, forged)));
+            out.push(self.scatter(T::wrap(instance, forged)));
         }
         out
     }
@@ -260,7 +256,7 @@ where
         let seen: Vec<&M::Msg> = inbox
             .iter()
             .map(|(_, m)| *m)
-            .chain(honest_sends.iter().map(|h| &h.msg.msg))
+            .chain(honest_sends.iter().map(|h| h.msg))
             .collect();
         let own = self.inner.end_round(ctx, round, inbox);
         let mut out = self.corrupt_sends(own);
@@ -335,10 +331,6 @@ where
         (a, b)
     }
 
-    fn to_set(set: &NodeSet, msg: &M::Msg) -> Vec<Outgoing<M::Msg>> {
-        set.iter().map(|j| Outgoing::to(j, msg.clone())).collect()
-    }
-
     fn random_digest(&mut self) -> Digest {
         self.rng.random()
     }
@@ -353,9 +345,7 @@ where
     fn hold(&mut self, round: Round, msg: M::Msg) {
         let delay = self.rng.random_range(1..=3);
         let (some, _) = self.halves();
-        for o in Self::to_set(&some, &msg) {
-            self.held.push((round + delay, o));
-        }
+        self.held.push((round + delay, Outgoing::to_set(some, msg)));
     }
 
     /// The honest machine's sends of `round + 1`, with this node's own
@@ -382,10 +372,10 @@ where
                         fake,
                     );
                     let (a, b) = self.halves();
-                    result.extend(Self::to_set(&a, &o.msg));
-                    result.extend(Self::to_set(
-                        &b,
-                        &M::Msg::wrap(instance, WxsdMsg::Propose(other)),
+                    result.push(Outgoing::to_set(a, o.msg.clone()));
+                    result.push(Outgoing::to_set(
+                        b,
+                        M::Msg::wrap(instance, WxsdMsg::Propose(other)),
                     ));
                 }
                 WxsdMsg::Vote(v) if v.from == me => match self.rng.random_range(0..3u8) {
@@ -398,10 +388,10 @@ where
                             wxsd::sign(&self.keys, self.run_id, instance, domain::WXSD_VOTE, body);
                         other.bls = v.bls.map(|_| self.wrong_bls());
                         let (a, b) = self.halves();
-                        result.extend(Self::to_set(&a, &o.msg));
-                        result.extend(Self::to_set(
-                            &b,
-                            &M::Msg::wrap(instance, WxsdMsg::Vote(other)),
+                        result.push(Outgoing::to_set(a, o.msg.clone()));
+                        result.push(Outgoing::to_set(
+                            b,
+                            M::Msg::wrap(instance, WxsdMsg::Vote(other)),
                         ));
                     }
                     1 if v.bls.is_some() => {
@@ -499,7 +489,7 @@ where
                 _ => continue,
             };
             let (a, _) = self.halves();
-            out.extend(Self::to_set(&a, &M::Msg::wrap(instance, forged)));
+            out.push(Outgoing::to_set(a, M::Msg::wrap(instance, forged)));
         }
         out
     }
@@ -526,7 +516,7 @@ where
             inbox
                 .iter()
                 .map(|(_, m)| *m)
-                .chain(honest_sends.iter().map(|h| &h.msg.msg)),
+                .chain(honest_sends.iter().map(|h| h.msg)),
         );
         let own = self.inner.end_round(ctx, round, inbox);
         let mut out = self.corrupt_sends(round, own);
@@ -545,6 +535,13 @@ type IcWxsd = IcMsg<WxsdMsg>;
 
 fn lower_half(n: usize, j: NodeId) -> bool {
     usize::from(j) < n / 2
+}
+
+/// The lower half of the nodes and the rest.
+fn halves_of(n: usize) -> (NodeSet, NodeSet) {
+    let lower = NodeSet::from_iter(n, (0..n as NodeId).filter(|&j| lower_half(n, j)));
+    let upper = NodeSet::from_iter(n, (0..n as NodeId).filter(|&j| !lower_half(n, j)));
+    (lower, upper)
 }
 
 /// Signs a second input and discloses it to the upper half of the nodes,
@@ -579,14 +576,9 @@ where
                     let mut value = d.value.clone();
                     value.extend_from_slice(b"-second");
                     let second = IcMsg::Disclose(Disclosure::sign(&self.keys, self.run_id, value));
-                    for j in 0..self.n as NodeId {
-                        let msg = if lower_half(self.n, j) {
-                            o.msg.clone()
-                        } else {
-                            second.clone()
-                        };
-                        out.push(Outgoing::to(j, msg));
-                    }
+                    let (lower, upper) = halves_of(self.n);
+                    out.push(Outgoing::to_set(lower, o.msg.clone()));
+                    out.push(Outgoing::to_set(upper, second));
                 }
                 _ => out.push(o),
             }
@@ -710,14 +702,10 @@ impl<M> CraftingLeader<M> {
                         view,
                         msg: WxsdMsg::Propose(signed),
                     };
-                    for j in 0..self.n as NodeId {
-                        let msg = if j == me {
-                            o.msg.clone()
-                        } else {
-                            edited.clone()
-                        };
-                        result.push(Outgoing::to(j, msg));
-                    }
+                    let mut others = NodeSet::full(self.n);
+                    others.remove(me);
+                    result.push(Outgoing::to(me, o.msg.clone()));
+                    result.push(Outgoing::to_set(others, edited));
                 }
                 WxsdMsg::Vote(v) if v.from == me && v.body.epoch == 1 => {
                     let Some(&digest) = self.crafted.get(&instance) else {
@@ -825,10 +813,9 @@ impl<M: RoundMachine<Msg = IcWxsd>> BoundaryCommit<M> {
                     msg: WxsdMsg::Commit(c),
                 } if c.from == me && c.body.evidence.is_some() => {
                     let delay = self.d.saturating_sub(2) + *view % 2;
-                    for j in (0..self.n as NodeId).filter(|&j| lower_half(self.n, j)) {
-                        self.held
-                            .push((round + delay, Outgoing::to(j, o.msg.clone())));
-                    }
+                    let (lower, _) = halves_of(self.n);
+                    self.held
+                        .push((round + delay, Outgoing::to_set(lower, o.msg.clone())));
                 }
                 _ => now.push(o),
             }

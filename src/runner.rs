@@ -276,10 +276,11 @@ fn send_all<M: Serialize>(
     let (mut msgs, mut bytes) = (0u64, 0u64);
     for o in out {
         let payload = wire::encode(&o.msg).expect("protocol messages serialize");
-        let copies = match o.to {
+        let copies = match &o.to {
             Dest::All => n as u64,
-            Dest::One(j) if usize::from(j) < n => 1,
+            Dest::One(j) if usize::from(*j) < n => 1,
             Dest::One(_) => 0,
+            Dest::Set(set) => set.count() as u64,
         };
         if let Some(t) = tag(&o.msg) {
             ctx.metrics
@@ -287,12 +288,20 @@ fn send_all<M: Serialize>(
         }
         msgs += copies;
         bytes += payload.len() as u64 * copies;
-        match o.to {
+        match &o.to {
             Dest::All => common.push(payload),
             Dest::One(j) => {
                 extra.resize_with(n, Vec::new);
-                if let Some(e) = extra.get_mut(usize::from(j)) {
+                if let Some(e) = extra.get_mut(usize::from(*j)) {
                     e.push(payload);
+                }
+            }
+            Dest::Set(set) => {
+                extra.resize_with(n, Vec::new);
+                for j in set.iter() {
+                    if let Some(e) = extra.get_mut(usize::from(j)) {
+                        e.push(payload.clone());
+                    }
                 }
             }
         }

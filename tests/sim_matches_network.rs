@@ -53,6 +53,7 @@ where
             run_id: 1,
             threads: 2,
             memo: true,
+            distinct: true,
         },
         machines,
     )

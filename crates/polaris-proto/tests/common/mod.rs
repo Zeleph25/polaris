@@ -38,7 +38,7 @@ pub enum Kind {
     /// Accuses one honest node per round, telling one honest node only, so
     /// that accusation sets differ across honest nodes until forwarded.
     SelectiveAccuse,
-    /// Sends every accusation it received the round before again, to all.
+    /// Sends every distinct accusation it received the round before again, to all.
     Replay,
 }
 
@@ -287,8 +287,8 @@ impl Scenario {
             for j in 0..n as NodeId {
                 match &out.entries[usize::from(j)] {
                     Some(d) => assert_eq!(
-                        (d.sender, &d.value),
-                        (j, &Self::value(j)),
+                        (d.sender, &d.value[..]),
+                        (j, &Self::value(j)[..]),
                         "seed {seed}: node {i}, entry {j}"
                     ),
                     None => assert!(
@@ -486,6 +486,7 @@ impl Adversary<LearnOrExpose> for SelectiveAccuse {
     }
 }
 
+/// Sends every distinct accusation it received the round before again, to all.
 #[derive(Default)]
 pub struct Replay {
     seen: Vec<Accusation>,
@@ -502,11 +503,12 @@ impl Adversary<LearnOrExpose> for Replay {
             .into_iter()
             .map(|a| Outgoing::all(LoeMsg::Accuse(a)))
             .collect();
+        let mut keys = std::collections::BTreeSet::new();
         self.seen = inbox
             .iter()
             .filter_map(|(_, m)| match m {
-                LoeMsg::Accuse(a) => Some(*a),
-                LoeMsg::Disclose(_) => None,
+                LoeMsg::Accuse(a) if keys.insert((a.accuser, a.target)) => Some(*a),
+                _ => None,
             })
             .collect();
         out

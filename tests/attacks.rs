@@ -57,6 +57,7 @@ fn run(
             run_id: RUN_ID,
             threads: 1,
             memo: true,
+            distinct: true,
         },
         machines,
     )

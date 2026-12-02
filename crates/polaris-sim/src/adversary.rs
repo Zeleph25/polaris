@@ -12,7 +12,7 @@ use polaris_core::{Ctx, Dest, NodeId, NodeSet, Outgoing, Round, RoundMachine};
 /// A message an honest node is about to send, as the adversary sees it.
 pub struct HonestSend<'a, M> {
     pub from: NodeId,
-    pub msg: &'a Outgoing<M>,
+    pub msg: &'a M,
 }
 
 pub trait Adversary<M: RoundMachine>: Send {
@@ -62,14 +62,14 @@ impl<M: RoundMachine> Selective<M> {
 
     fn filter(&self, out: Vec<Outgoing<M::Msg>>) -> Vec<Outgoing<M::Msg>> {
         out.into_iter()
-            .flat_map(|o| match o.to {
-                Dest::All => self
-                    .deliver_to
-                    .iter()
-                    .map(|j| Outgoing::to(j, o.msg.clone()))
-                    .collect::<Vec<_>>(),
-                Dest::One(j) if self.deliver_to.contains(j) => vec![o],
-                Dest::One(_) => vec![],
+            .filter_map(|o| match o.to {
+                Dest::All => Some(Outgoing::to_set(self.deliver_to.clone(), o.msg)),
+                Dest::One(j) if self.deliver_to.contains(j) => Some(o),
+                Dest::One(_) => None,
+                Dest::Set(mut set) => {
+                    set.intersect_with(&self.deliver_to);
+                    (!set.is_empty()).then(|| Outgoing::to_set(*set, o.msg))
+                }
             })
             .collect()
     }

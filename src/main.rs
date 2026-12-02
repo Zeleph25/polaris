@@ -148,6 +148,10 @@ enum Cmd {
         /// once per round; slower, same results.
         #[arg(long)]
         no_memo: bool,
+        /// Deliver every copy of a message to a node instead of each
+        /// distinct message once, as the network does; slower, same results.
+        #[arg(long)]
+        every_copy: bool,
         #[arg(long)]
         out: PathBuf,
     },
@@ -415,6 +419,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             share_disclosures,
             threads,
             no_memo,
+            every_copy,
             out,
         } => {
             let spec = SimSpec {
@@ -427,6 +432,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 run_id: 1,
                 threads,
                 memo: !no_memo,
+                distinct: !every_copy,
             };
             let config = ic_config(
                 Params::new(n, t)?,

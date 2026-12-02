@@ -9,7 +9,8 @@
 //! same `node-<i>` files as on the network, with an empty transcript;
 //! Byzantine nodes get none, and `byzantine.json` lists them.
 //!
-//! The run turns on the verification memo of `polaris_crypto::memo` unless
+//! The run delivers each distinct message once per node unless `distinct`
+//! is off, and turns on the verification memo of `polaris_crypto::memo` unless
 //! told otherwise: every node checks the same signatures, and here they all
 //! live in one process. The counts of checks are the same as on the
 //! network; the time spent on them is not, and the summary's
@@ -78,6 +79,9 @@ pub struct SimSpec {
     pub threads: usize,
     /// Whether to check each distinct signature once per round.
     pub memo: bool,
+    /// Whether a node's inbox holds each distinct message once, or every
+    /// copy sent to it.
+    pub distinct: bool,
 }
 
 pub struct SimResult<O> {
@@ -185,7 +189,8 @@ where
     polaris_crypto::memo::enable(spec.memo);
     let mut sim = Simulator::new(params, spec.run_id, nodes)?
         .with_transcript(false)
-        .with_threads(spec.threads);
+        .with_threads(spec.threads)
+        .with_distinct(spec.distinct);
     sim.run_until_decided(spec.max_rounds)
         .context("the simulator stalled")?;
     // Keep going until every honest node has halted, as the network runner
