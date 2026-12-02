@@ -65,6 +65,10 @@ pub struct LearnOrExpose {
     output: Option<VerifiableVector>,
     finished: bool,
     halted: bool,
+    /// Algorithm 2's lines 23-24: a non-leader returns as soon as nothing is
+    /// unresolved, and sends nothing more. Off by default (design.md,
+    /// deviation 2); the attack tests switch it on.
+    early_return: bool,
     stats: LoeStats,
 }
 
@@ -99,8 +103,15 @@ impl LearnOrExpose {
             output: None,
             finished: false,
             halted: false,
+            early_return: false,
             stats: LoeStats::default(),
         }
+    }
+
+    /// Returns early as a non-leader, as Algorithm 2 is printed.
+    pub fn with_early_return(mut self, on: bool) -> Self {
+        self.early_return = on;
+        self
     }
 
     /// Starts from `acc` instead of an empty accusation set: accusations
@@ -292,6 +303,17 @@ impl RoundMachine for LearnOrExpose {
         }
         if self.unresolved.is_empty() {
             self.stats.resolved_round.get_or_insert(r);
+        }
+
+        if self.early_return && !self.is_leader() && self.unresolved.is_empty() && r < self.rounds {
+            // Lines 23-24: this round's forwards still go out, nothing after.
+            self.finished = true;
+            self.output = Some(VerifiableVector {
+                entries: self.entries.clone(),
+                proof: self.acc.aggregate(),
+            });
+            ctx.metrics.decided(round);
+            return out;
         }
 
         if r >= self.rounds {

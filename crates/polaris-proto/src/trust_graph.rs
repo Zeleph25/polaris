@@ -50,7 +50,20 @@ impl TrustGraph {
 
     /// `MakeGraph(Acc)`: the complete graph minus the accused edges, pruned.
     pub fn make(params: Params, accusations: impl IntoIterator<Item = (NodeId, NodeId)>) -> Self {
+        Self::make_with_threshold(params, params.min_honest(), accusations)
+    }
+
+    /// `MakeGraph(Acc)` pruned at another threshold on `|N[a] inter N[b]|`.
+    /// At `n - t + 2` it is Algorithm 3's printed open-neighborhood rule,
+    /// `|N(a) inter N(b)| < n - t`, which the attack tests show exposing
+    /// honest nodes.
+    pub fn make_with_threshold(
+        params: Params,
+        threshold: usize,
+        accusations: impl IntoIterator<Item = (NodeId, NodeId)>,
+    ) -> Self {
         let mut g = Self::complete(params);
+        g.threshold = threshold;
         for (a, b) in accusations {
             g.remove_edge(a, b);
         }
