@@ -327,8 +327,10 @@ the same for `run.py` and `crossover.py`); none changes a result.
 `eval/compare_sims.py` runs two binaries over every protocol and
 adversary at small n and diffs everything they write but the counts and
 time of signature checks, which is how a change to the simulator is
-shown to leave the results alone; `tests/sim_threads.rs` does the same
-for the thread count, the memo and the copies within one binary:
+shown to leave the results alone, and with `--results OLD NEW` diffs two
+campaign directories the same way, run by run; `tests/sim_threads.rs`
+does the same for the thread count, the memo and the copies within one
+binary:
 
 ```
 cargo run --release -- sim --protocol ic --broadcast wxsd --n 32 --t 16 --adversary mixed --seed 1 --out runs/sim

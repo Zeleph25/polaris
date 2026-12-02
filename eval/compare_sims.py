@@ -16,6 +16,12 @@ the simulator's memo and the copies a node sees change. --new-args passes
 extra options to the new binary only, for example --threads or
 --every-copy. Exits nonzero on any difference and prints the first one of
 each run.
+
+    eval/compare_sims.py --results eval/results/crossover-old eval/results/crossover
+
+compares instead two results directories of eval/crossover.py run by two
+binaries, every run of the first against the run of the same cell and
+seed in the second.
 """
 
 import argparse
@@ -89,7 +95,13 @@ def output(path):
 
 
 def compare(old, new):
-    """The first difference between two run directories, or None."""
+    """The first difference between two run directories, or None; a
+    message of at most a few hundred characters."""
+    diff = first_difference(old, new)
+    return diff if diff is None or len(diff) <= 400 else diff[:400] + "..."
+
+
+def first_difference(old, new):
     old_files = sorted(p.name for p in old.iterdir() if p.name != "sim.log")
     new_files = sorted(p.name for p in new.iterdir() if p.name != "sim.log")
     if old_files != new_files:
@@ -111,16 +123,41 @@ def compare(old, new):
     return None
 
 
+def compare_results(old_root, new_root):
+    """Every run under `old_root` against the same run under `new_root`."""
+    runs = failures = 0
+    for old in sorted(old_root.glob("*/n*-t*/rep*/runs")):
+        rel = old.relative_to(old_root)
+        new = new_root / rel
+        runs += 1
+        if not new.is_dir():
+            failures += 1
+            print(f"MISSING {rel}", flush=True)
+            continue
+        diff = compare(old, new)
+        if diff:
+            failures += 1
+            print(f"DIFF {rel}: {diff}", flush=True)
+    print(f"{runs} runs, {failures} with differences")
+    sys.exit(1 if failures else 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--old", required=True, help="the reference binary")
-    ap.add_argument("--new", required=True, help="the binary under test")
+    ap.add_argument("--old", help="the reference binary")
+    ap.add_argument("--new", help="the binary under test")
     ap.add_argument("--out", default="/tmp/polaris-compare")
     ap.add_argument("--old-args", default="", help="extra options for the old binary")
     ap.add_argument("--new-args", default="", help="extra options for the new binary")
     ap.add_argument("--seeds", type=int, default=2)
     ap.add_argument("--only", help="run only the cells whose name contains this")
+    ap.add_argument("--results", nargs=2, metavar=("OLD", "NEW"),
+                    help="compare two results directories of crossover.py instead")
     args = ap.parse_args()
+    if args.results:
+        compare_results(Path(args.results[0]), Path(args.results[1]))
+    if not (args.old and args.new):
+        ap.error("--old and --new are required without --results")
     out = Path(args.out)
     old_extra, new_extra = args.old_args.split(), args.new_args.split()
 
