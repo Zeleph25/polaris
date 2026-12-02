@@ -45,7 +45,8 @@ polaris/                   root package: the node binary
                            threads.toml the worker-thread comparison, crossover.toml the
                            compiler against n parallel WXSD under attack, claims.toml the
                            seeds the paper's latency claims need, attacks.toml the attacks
-                           on the compiler at the campaign's sizes
+                           on the compiler at the campaign's sizes, scale.toml the
+                           compiler at n = 128, 256 and 512
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory

@@ -1,0 +1,192 @@
+# Does what holds up to n = 64 hold at n = 128, 256 and 512? The compiler
+# under both adversaries, pipelined and with sequential views and shared
+# disclosures, at t = n/2 and t = 3n/4, ten seeds a cell (five at 512);
+# the baseline at n = 128 only, where it still fits. The tiers go up in
+# size, so the campaign can stop after any of them. Run with
+# eval/crossover.py, then read the results with eval/claims.py:
+#
+#   python3 eval/crossover.py eval/scale.toml --out eval/results/scale --jobs 12 --reserve-gb 64
+#   python3 eval/claims.py eval/results/scale
+#
+# Each run uses four threads; --jobs 12 fills 48 cores.
+
+[defaults]
+reps = 10
+max_rounds = 5000
+threads = 4
+
+# Tier 1: n = 128, the compiler and the baseline.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "chaos-par"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-par"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[128, 64], [128, 96]]
+
+# Tier 2: n = 256, the compiler.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[256, 128], [256, 192]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[256, 128], [256, 192]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[256, 128], [256, 192]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[256, 128], [256, 192]]
+
+# Tier 3: n = 512, the compiler, five seeds.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 5
+sizes = [[512, 256], [512, 384]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 5
+sizes = [[512, 256], [512, 384]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 5
+sizes = [[512, 256], [512, 384]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 3
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 5
+sizes = [[512, 256], [512, 384]]
