@@ -88,7 +88,7 @@ impl<B: Broadcast> Parallel<B> {
                     sender,
                     u64::from(sender),
                     input,
-                    &AccusationSet::new(n),
+                    &AccusationSet::new(keyring.clone()),
                 ))
             })
             .collect();

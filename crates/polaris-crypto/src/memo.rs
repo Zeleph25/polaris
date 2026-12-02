@@ -112,8 +112,10 @@ impl Key {
     }
 }
 
+/// A shard by a byte the hasher does not use, so that a shard's keys
+/// spread over its table.
 fn shard(key: &Digest) -> usize {
-    usize::from(key[0]) % SHARDS
+    usize::from(key[31]) % SHARDS
 }
 
 /// `check()` if the result is not known yet; the result is kept.

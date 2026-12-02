@@ -34,7 +34,7 @@ use polaris_crypto::bls::MultiSig;
 use polaris_crypto::domain;
 use polaris_crypto::ed25519::Sig;
 use polaris_crypto::hash::Digest;
-use polaris_crypto::keyring::NodeKeys;
+use polaris_crypto::keyring::{Keyring, NodeKeys};
 use polaris_proto::accusations::{Accusation, AccusationSet};
 use polaris_proto::bb::dolev_strong::{DsMsg, Link, sign_link};
 use polaris_proto::bb::wxsd::{
@@ -361,7 +361,9 @@ where
             match msg.clone() {
                 WxsdMsg::Propose(p) if p.from == me => {
                     let fake = Proposal {
-                        value: Some(format!("wxsd-fake-{instance}-{}", p.body.epoch).into_bytes()),
+                        value: Some(Arc::from(
+                            format!("wxsd-fake-{instance}-{}", p.body.epoch).into_bytes(),
+                        )),
                         ..p.body.clone()
                     };
                     let other = wxsd::sign(
@@ -464,7 +466,7 @@ where
             let forged = match msg {
                 WxsdMsg::Propose(p) => WxsdMsg::Propose(Signed {
                     body: Proposal {
-                        value: Some(self.rng.random::<[u8; 8]>().to_vec()),
+                        value: Some(Arc::from(self.rng.random::<[u8; 8]>().to_vec())),
                         ..p.body
                     },
                     sig: junk,
@@ -573,7 +575,7 @@ where
         for o in self.inner.start(ctx) {
             match &o.msg {
                 IcMsg::Disclose(d) if d.sender == self.keys.id => {
-                    let mut value = d.value.clone();
+                    let mut value = d.value.to_vec();
                     value.extend_from_slice(b"-second");
                     let second = IcMsg::Disclose(Disclosure::sign(&self.keys, self.run_id, value));
                     let (lower, upper) = halves_of(self.n);
@@ -604,6 +606,7 @@ where
 /// honest node must accept. Its epoch-1 vote follows the edited value.
 pub struct CraftingLeader<M> {
     inner: M,
+    keyring: Arc<Keyring>,
     keys: Arc<NodeKeys>,
     /// Every Byzantine node's keys, this one included.
     byzantine: Vec<Arc<NodeKeys>>,
@@ -616,17 +619,17 @@ pub struct CraftingLeader<M> {
 impl<M> CraftingLeader<M> {
     pub fn new(
         inner: M,
+        keyring: Arc<Keyring>,
         keys: Arc<NodeKeys>,
         byzantine: Vec<Arc<NodeKeys>>,
-        run_id: u64,
-        n: usize,
     ) -> Self {
         Self {
             inner,
             keys,
             byzantine,
-            run_id,
-            n,
+            run_id: keyring.run_id,
+            n: keyring.n(),
+            keyring,
             crafted: BTreeMap::new(),
         }
     }
@@ -649,7 +652,7 @@ impl<M> CraftingLeader<M> {
                 .unwrap_or(me)
         };
         vv.entries[usize::from(exposed)] = None;
-        let mut acc = AccusationSet::new(self.n);
+        let mut acc = AccusationSet::new(self.keyring.clone());
         for b in &self.byzantine {
             for &h in &honest {
                 acc.insert(&Accusation::sign(b, self.run_id, h));
@@ -684,7 +687,9 @@ impl<M> CraftingLeader<M> {
                         result.push(o);
                         continue;
                     };
-                    let value = Some(wire::encode(&self.craft(instance, base)).expect("encodes"));
+                    let value = Some(Arc::from(
+                        wire::encode(&self.craft(instance, base)).expect("encodes"),
+                    ));
                     self.crafted
                         .insert(instance, wxsd::value_digest(instance, &value));
                     let body = Proposal {

@@ -18,8 +18,6 @@
 //! and the diameter bound `ceil(2n / (n - t))` of Claim 2 holds unchanged, since
 //! its proof only uses `N[v_i] inter N[v_{i+1}] subset of D_i union D_{i+1}`.
 
-use std::collections::VecDeque;
-
 use polaris_core::{NodeId, NodeSet, Params};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -141,17 +139,27 @@ impl TrustGraph {
 
     /// BFS distances from `s`; `None` for nodes in other components.
     pub fn distances_from(&self, s: NodeId) -> Vec<Option<u32>> {
+        self.distances_from_set(&NodeSet::from_iter(self.n, [s]))
+    }
+
+    /// BFS distances to the nearest node of `sources`; `None` for nodes in
+    /// other components. Expands one level at a time with set operations,
+    /// so a dense graph costs `O(n^2 / 64)` rather than `O(n^2)`.
+    pub fn distances_from_set(&self, sources: &NodeSet) -> Vec<Option<u32>> {
         let mut dist = vec![None; self.n];
-        dist[usize::from(s)] = Some(0);
-        let mut queue = VecDeque::from([s]);
-        while let Some(u) = queue.pop_front() {
-            let d = dist[usize::from(u)].expect("queued nodes have a distance");
-            for v in self.adj[usize::from(u)].iter() {
-                if dist[usize::from(v)].is_none() {
-                    dist[usize::from(v)] = Some(d + 1);
-                    queue.push_back(v);
-                }
+        let mut seen = sources.clone();
+        let mut frontier = sources.clone();
+        let mut d = 0;
+        while !frontier.is_empty() {
+            let mut next = NodeSet::empty(self.n);
+            for u in frontier.iter() {
+                dist[usize::from(u)] = Some(d);
+                next.union_with(&self.adj[usize::from(u)]);
             }
+            next.difference_with(&seen);
+            seen.union_with(&next);
+            frontier = next;
+            d += 1;
         }
         dist
     }

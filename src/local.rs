@@ -203,10 +203,9 @@ impl Machines for IcWxsdMachines {
             }
             AdversaryKind::CraftingLeader => Box::new(CraftingLeader::new(
                 inner,
+                keyring.clone(),
                 keys,
                 byzantine.to_vec(),
-                keyring.run_id,
-                n,
             )),
             AdversaryKind::BoundaryCommit => Box::new(BoundaryCommit::new(
                 inner,

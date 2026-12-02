@@ -183,7 +183,7 @@ fn split_proposals(keys: &Arc<NodeKeys>, n: usize, a: &[u8], b: &[u8]) -> Vec<Ou
             domain::WXSD_PROPOSE,
             Proposal {
                 epoch: 1,
-                value: Some(v.to_vec()),
+                value: Some(Arc::from(v)),
                 evidence: None,
             },
         ))
@@ -331,7 +331,7 @@ impl Adversary<Wxsd> for FakeEvidenceLeader {
         if round + 1 != self.epoch_len {
             return vec![];
         }
-        let value = Some(b"forged".to_vec());
+        let value = Some(Arc::from(&b"forged"[..]));
         let digest = value_digest(INSTANCE, &value);
         let votes = self
             .helpers
@@ -445,7 +445,7 @@ fn forged_commits_do_not_terminate_anyone() {
         // Commit TrustCast, and still decides the sender's value in epoch 1.
         let (n, t) = (6, 2);
         let (kr, keys) = setup(n, t, 5);
-        let value = Some(b"v".to_vec());
+        let value = Some(Arc::from(&b"v"[..]));
         let digest = value_digest(INSTANCE, &value);
         let fake = WxsdMsg::Commit(sign(
             &keys[2],

@@ -55,8 +55,10 @@ use crate::accusations::{self, Accusation, AccusationSet};
 use crate::trust_graph::TrustGraph;
 
 /// A proposed value; `None` is the bottom value a leader without evidence
-/// proposes, which the broadcast then decides as bottom.
-pub type Value = Option<Vec<u8>>;
+/// proposes, which the broadcast then decides as bottom. Shared, so that
+/// the nodes of a simulation keep one copy of a value and not one each;
+/// the wire format is that of the bytes.
+pub type Value = Option<Arc<[u8]>>;
 
 pub type Epoch = u32;
 
@@ -252,14 +254,18 @@ impl std::fmt::Debug for Phase {
 }
 
 /// The first signed message seen from each node in one epoch, per type,
-/// and whether it has passed `Vf` yet.
+/// and whether it has passed `Vf` yet. Boxed slots keep an epoch at `n`
+/// words plus what arrived, which under attack is a small part of `n`
+/// votes and commits.
 #[derive(Default)]
 struct EpochState {
-    proposal: Option<Signed<Proposal>>,
+    proposal: Option<Box<Signed<Proposal>>>,
+    /// `value_digest` of the recorded proposal's value.
+    proposal_digest: Option<Digest>,
     proposal_ok: bool,
-    votes: Vec<Option<Signed<Vote>>>,
+    votes: Vec<Option<Box<Signed<Vote>>>>,
     votes_ok: Vec<bool>,
-    comms: Vec<Option<Signed<Commit>>>,
+    comms: Vec<Option<Box<Signed<Commit>>>>,
     comms_ok: Vec<bool>,
     /// The digest a node's commit carries valid evidence for.
     comm_evidence: Vec<Option<Digest>>,
@@ -291,12 +297,22 @@ pub struct Wxsd {
 
     acc: AccusationSet,
     removed: NodeSet,
+    /// Whether `acc` or `removed` changed since `graph` was built.
+    graph_stale: bool,
     graph: TrustGraph,
     /// The nodes connected to this one.
     trusted: NodeSet,
-    /// Digests of signed messages whose signature has been checked.
+    /// Digests of evidence and of the parts of equivocation proofs whose
+    /// signatures have been checked.
     verified: HashSet<Digest>,
-    /// Digests of messages already forwarded once.
+    /// Digests of the live epochs' proposals, votes, vote parts and
+    /// commits whose signatures have been checked; an epoch's go with it.
+    checked: BTreeMap<Epoch, HashSet<Digest>>,
+    /// Digests of evidence whose signatures failed, by its epoch; they
+    /// fail again.
+    rejected: BTreeMap<Epoch, HashSet<Digest>>,
+    /// Digests of equivocation proofs already forwarded once; every other
+    /// message is forwarded when first recorded.
     forwarded: HashSet<Digest>,
 
     epochs: BTreeMap<Epoch, EpochState>,
@@ -309,7 +325,7 @@ pub struct Wxsd {
     floor: Epoch,
 
     committed: Option<Digest>,
-    output: Option<Value>,
+    output: Option<Option<Vec<u8>>>,
     /// The epoch whose commits this node terminated on.
     output_epoch: Option<Epoch>,
     halted: bool,
@@ -330,11 +346,14 @@ impl Wxsd {
         let params = keyring.params;
         Self {
             d: params.diameter_bound(),
-            acc: AccusationSet::new(n),
+            acc: AccusationSet::new(keyring.clone()),
             removed: NodeSet::empty(n),
+            graph_stale: false,
             graph: TrustGraph::complete(params),
             trusted: NodeSet::full(n),
             verified: HashSet::new(),
+            checked: BTreeMap::new(),
+            rejected: BTreeMap::new(),
             forwarded: HashSet::new(),
             epochs: BTreeMap::new(),
             values: BTreeMap::new(),
@@ -360,6 +379,7 @@ impl Wxsd {
     /// every other's (the compiler gossips each accusation once).
     pub fn with_accusations(mut self, acc: AccusationSet) -> Self {
         self.acc = acc;
+        self.graph_stale = true;
         self.rebuild_graph();
         self
     }
@@ -421,7 +441,11 @@ impl Wxsd {
         hash::digest(b"polaris/wxsd/seen", &wire::encode(msg).expect("encodes"))
     }
 
+    /// `MakeGraph(Acc)` minus the removed nodes, when something changed.
     fn rebuild_graph(&mut self) {
+        if !self.graph_stale {
+            return;
+        }
         let mut g = self.acc.graph(self.keyring.params);
         for v in self.removed.iter() {
             g.remove_node(v);
@@ -429,11 +453,19 @@ impl Wxsd {
         g.prune();
         self.trusted = g.component(self.me());
         self.graph = g;
+        self.graph_stale = false;
+    }
+
+    fn accuse(&mut self, a: &Accusation) -> bool {
+        let new = self.acc.insert(a);
+        self.graph_stale |= new;
+        new
     }
 
     fn remove_node(&mut self, v: NodeId) {
         if self.removed.insert(v) {
             self.stats.equivocations_found += 1;
+            self.graph_stale = true;
         }
     }
 
@@ -442,19 +474,30 @@ impl Wxsd {
         if v == self.me() || self.acc.contains(self.me(), v) {
             return None;
         }
-        let a = Accusation::sign(&self.keys, self.keyring.run_id, v);
-        self.acc.insert(&a);
+        let a = Accusation::by(&self.keys, &self.keyring, v);
+        self.accuse(&a);
         self.stats.accusations_sent += 1;
         Some(a)
     }
 
-    /// Checks a signature once per distinct message.
-    fn check_signed<T: Serialize>(&mut self, ctx: &mut Ctx, tag: &[u8], msg: &Signed<T>) -> bool {
+    /// Checks a signature once per distinct message; the result is kept
+    /// for `epoch`, or for good when there is none.
+    fn check_signed<T: Serialize>(
+        &mut self,
+        ctx: &mut Ctx,
+        tag: &[u8],
+        msg: &Signed<T>,
+        epoch: Option<Epoch>,
+    ) -> bool {
         if usize::from(msg.from) >= self.n() {
             return false;
         }
         let key = Self::digest_of(&(tag, msg));
-        if self.verified.contains(&key) {
+        let known = match epoch {
+            Some(e) => self.checked.get(&e).is_some_and(|set| set.contains(&key)),
+            None => self.verified.contains(&key),
+        };
+        if known {
             return true;
         }
         let started = Instant::now();
@@ -467,9 +510,29 @@ impl Wxsd {
         );
         ctx.metrics.verified(1, started.elapsed());
         if ok {
-            self.verified.insert(key);
+            match epoch {
+                Some(e) => {
+                    self.checked.entry(e).or_default().insert(key);
+                }
+                None => {
+                    self.verified.insert(key);
+                }
+            }
         }
         ok
+    }
+
+    fn bls_checked(&self, v: &Signed<Vote>) -> bool {
+        self.checked
+            .get(&v.body.epoch)
+            .is_some_and(|set| set.contains(&Self::digest_of(&("bls", v))))
+    }
+
+    fn note_bls_checked(&mut self, v: &Signed<Vote>) {
+        self.checked
+            .entry(v.body.epoch)
+            .or_default()
+            .insert(Self::digest_of(&("bls", v)));
     }
 
     /// Evidence for `(epoch, digest)` is valid here if its votes are distinct,
@@ -486,6 +549,13 @@ impl Wxsd {
         let key = Self::digest_of(&("evidence", e));
         if self.verified.contains(&key) {
             return true;
+        }
+        if self
+            .rejected
+            .get(&e.epoch)
+            .is_some_and(|set| set.contains(&key))
+        {
+            return false;
         }
         let expected = Vote {
             epoch: e.epoch,
@@ -527,6 +597,8 @@ impl Wxsd {
         ctx.metrics.verified(count as u64, started.elapsed());
         if ok {
             self.verified.insert(key);
+        } else {
+            self.rejected.entry(e.epoch).or_default().insert(key);
         }
         ok
     }
@@ -539,14 +611,30 @@ impl Wxsd {
         let mut ok = vec![false; votes.len()];
         let mut groups: BTreeMap<Vec<u8>, Vec<usize>> = BTreeMap::new();
         for (i, v) in votes.iter().enumerate() {
-            let key = Self::digest_of(&("bls", v));
-            if self.verified.contains(&key) {
+            if self.bls_checked(v) {
                 ok[i] = true;
-            } else if v.bls.is_some() {
-                groups
-                    .entry(signing_body(self.instance, &v.body))
-                    .or_default()
-                    .push(i);
+                continue;
+            }
+            let Some(part) = &v.bls else {
+                continue;
+            };
+            // Parts the process has already checked, at this node or
+            // another, stay out of the batch: with the memo on, a batch
+            // holds only the parts nobody has seen, so one bad part costs
+            // one pairing per process instead of one per node.
+            let body = signing_body(self.instance, &v.body);
+            match self.keyring.bls(v.from).verify_known(
+                domain::WXSD_VOTE,
+                self.keyring.run_id,
+                &body,
+                part,
+            ) {
+                Some(true) => {
+                    ok[i] = true;
+                    self.note_bls_checked(v);
+                }
+                Some(false) => {}
+                None => groups.entry(body).or_default().push(i),
             }
         }
         let started = Instant::now();
@@ -577,7 +665,7 @@ impl Wxsd {
                 };
                 if batch_ok || single() {
                     ok[i] = true;
-                    self.verified.insert(Self::digest_of(&("bls", v)));
+                    self.note_bls_checked(v);
                 } else {
                     count += 1;
                 }
@@ -585,11 +673,6 @@ impl Wxsd {
         }
         ctx.metrics.verified(count, started.elapsed());
         ok
-    }
-
-    /// Whether a vote's BLS part passed this round's batch check.
-    fn bls_ok(&self, v: &Signed<Vote>) -> bool {
-        self.verified.contains(&Self::digest_of(&("bls", v)))
     }
 
     fn note_evidence(&mut self, e: &Evidence) {
@@ -602,7 +685,7 @@ impl Wxsd {
     /// epoch, or produces equivocation evidence if a different one is
     /// already recorded. Returns whether the message is new.
     fn record<T>(
-        slot: &mut Option<Signed<T>>,
+        slot: &mut Option<Box<Signed<T>>>,
         msg: &Signed<T>,
         equivocation: impl FnOnce(Signed<T>, Signed<T>) -> Equivocation,
     ) -> (bool, Option<Equivocation>)
@@ -611,11 +694,11 @@ impl Wxsd {
     {
         match slot {
             None => {
-                *slot = Some(msg.clone());
+                *slot = Some(Box::new(msg.clone()));
                 (true, None)
             }
             Some(first) if first.body == msg.body => (false, None),
-            Some(first) => (false, Some(equivocation(first.clone(), msg.clone()))),
+            Some(first) => (false, Some(equivocation((**first).clone(), msg.clone()))),
         }
     }
 
@@ -626,24 +709,24 @@ impl Wxsd {
                 a.from == b.from
                     && a.body.epoch == b.body.epoch
                     && a.body != b.body
-                    && self.check_signed(ctx, domain::WXSD_PROPOSE, a)
-                    && self.check_signed(ctx, domain::WXSD_PROPOSE, b),
+                    && self.check_signed(ctx, domain::WXSD_PROPOSE, a, None)
+                    && self.check_signed(ctx, domain::WXSD_PROPOSE, b, None),
             ),
             Equivocation::Vote(a, b) => (
                 a.from,
                 a.from == b.from
                     && a.body.epoch == b.body.epoch
                     && a.body != b.body
-                    && self.check_signed(ctx, domain::WXSD_VOTE, a)
-                    && self.check_signed(ctx, domain::WXSD_VOTE, b),
+                    && self.check_signed(ctx, domain::WXSD_VOTE, a, None)
+                    && self.check_signed(ctx, domain::WXSD_VOTE, b, None),
             ),
             Equivocation::Commit(a, b) => (
                 a.from,
                 a.from == b.from
                     && a.body.epoch == b.body.epoch
                     && a.body != b.body
-                    && self.check_signed(ctx, domain::WXSD_COMMIT, a)
-                    && self.check_signed(ctx, domain::WXSD_COMMIT, b),
+                    && self.check_signed(ctx, domain::WXSD_COMMIT, a, None)
+                    && self.check_signed(ctx, domain::WXSD_COMMIT, b, None),
             ),
         };
         ok.then_some(from)
@@ -653,12 +736,11 @@ impl Wxsd {
         epoch == clock.epoch || epoch + 1 == clock.epoch
     }
 
-    /// `Vf_prop` at this node.
-    fn proposal_ok(&mut self, ctx: &mut Ctx, p: &Signed<Proposal>) -> bool {
+    /// `Vf_prop` at this node, `digest` being the proposed value's.
+    fn proposal_ok(&mut self, ctx: &mut Ctx, p: &Signed<Proposal>, digest: Digest) -> bool {
         if p.from != self.leader(p.body.epoch) {
             return false;
         }
-        let digest = value_digest(self.instance, &p.body.value);
         match &p.body.evidence {
             None => self.floor == 0,
             Some(e) => {
@@ -702,9 +784,7 @@ impl Wxsd {
 
     fn accepted_digest(&self, epoch: Epoch) -> Option<Digest> {
         let st = self.epochs.get(&epoch)?;
-        let p = st.proposal.as_ref()?;
-        st.proposal_ok
-            .then(|| value_digest(self.instance, &p.body.value))
+        st.proposal_ok.then_some(st.proposal_digest).flatten()
     }
 
     /// Re-evaluates `Vf` on every recorded message of `epoch` not yet
@@ -716,45 +796,51 @@ impl Wxsd {
         };
         if !st.proposal_ok
             && let Some(p) = st.proposal.clone()
-            && self.proposal_ok(ctx, &p)
+            && let Some(digest) = st.proposal_digest
+            && self.proposal_ok(ctx, &p, digest)
         {
             if let Some(e) = &p.body.evidence {
                 self.note_evidence(e);
             }
-            self.values.insert(
-                value_digest(self.instance, &p.body.value),
-                p.body.value.clone(),
-            );
+            self.values.insert(digest, p.body.value.clone());
             self.epochs.get_mut(&epoch).expect("exists").proposal_ok = true;
         }
         let accepted = self.accepted_digest(epoch);
         let st = self.epochs.get(&epoch).expect("exists");
-        let pending_votes: Vec<Signed<Vote>> = st
+        let now_ok: Vec<usize> = st
             .votes
             .iter()
             .zip(&st.votes_ok)
-            .filter_map(|(v, ok)| if *ok { None } else { v.clone() })
+            .enumerate()
+            .filter(|(_, (v, ok))| {
+                !**ok
+                    && v.as_ref()
+                        .is_some_and(|v| self.vote_ok(v, leader, accepted))
+            })
+            .map(|(i, _)| i)
             .collect();
-        for v in pending_votes {
-            if self.vote_ok(&v, leader, accepted) {
-                self.epochs.get_mut(&epoch).expect("exists").votes_ok[usize::from(v.from)] = true;
-            }
+        let st = self.epochs.get_mut(&epoch).expect("exists");
+        for i in now_ok {
+            st.votes_ok[i] = true;
         }
-        let st = self.epochs.get(&epoch).expect("exists");
-        let pending_comms: Vec<Signed<Commit>> = st
+        // Pending commits are taken out and put back rather than cloned
+        // every round, since they carry evidence.
+        let pending_comms: Vec<(usize, Box<Signed<Commit>>)> = st
             .comms
-            .iter()
+            .iter_mut()
             .zip(&st.comms_ok)
-            .filter_map(|(c, ok)| if *ok { None } else { c.clone() })
+            .enumerate()
+            .filter(|(_, (_, ok))| !**ok)
+            .filter_map(|(i, (c, _))| c.take().map(|c| (i, c)))
             .collect();
-        for c in pending_comms {
+        for (i, c) in pending_comms {
             let (ok, valid_for) = self.commit_ok(ctx, &c, leader, accepted);
             let st = self.epochs.get_mut(&epoch).expect("exists");
-            let i = usize::from(c.from);
             st.comm_evidence[i] = valid_for;
             if ok {
                 st.comms_ok[i] = true;
             }
+            st.comms[i] = Some(c);
         }
     }
 
@@ -779,11 +865,12 @@ impl Wxsd {
         };
         let me = self.me();
         let mut doomed = NodeSet::empty(n);
-        for s in missing {
-            if !self.trusted.contains(s) {
-                continue;
-            }
-            let dist = self.graph.distances_from(s);
+        let sources =
+            NodeSet::from_iter(n, missing.into_iter().filter(|&s| self.trusted.contains(s)));
+        if !sources.is_empty() {
+            // Within distance `round - 1` of some missing node: one search
+            // from all of them finds the nearest.
+            let dist = self.graph.distances_from_set(&sources);
             for v in self.graph.neighbors(me).iter() {
                 if dist[usize::from(v)].is_some_and(|k| k < clock.round) {
                     doomed.insert(v);
@@ -799,7 +886,7 @@ impl Wxsd {
 
     fn propose(&mut self, epoch: Epoch) -> WxsdMsg {
         let (value, evidence) = if epoch == 1 {
-            (self.input.take(), None)
+            (self.input.take().map(Arc::from), None)
         } else {
             match self.best.clone() {
                 Some(e) => (self.values.get(&e.digest).cloned().unwrap_or(None), Some(e)),
@@ -851,9 +938,9 @@ impl Wxsd {
                 (Some(sv), true) => match (sv.body.ballot, common) {
                     (Ballot::For(x), None) => {
                         common = Some(x);
-                        votes.push(sv.clone());
+                        votes.push((**sv).clone());
                     }
-                    (Ballot::For(x), Some(y)) if x == y => votes.push(sv.clone()),
+                    (Ballot::For(x), Some(y)) if x == y => votes.push((**sv).clone()),
                     _ => unanimous = false,
                 },
                 _ => unanimous = false,
@@ -917,7 +1004,7 @@ impl Wxsd {
 
 impl RoundMachine for Wxsd {
     type Msg = WxsdMsg;
-    type Output = Value;
+    type Output = Option<Vec<u8>>;
 
     fn start(&mut self, _ctx: &mut Ctx) -> Vec<Outgoing<WxsdMsg>> {
         if self.me() == self.sender && self.input.is_some() {
@@ -966,36 +1053,42 @@ impl RoundMachine for Wxsd {
             let ok = accusations::verify_many(&self.keyring, &accs);
             ctx.metrics.verified(accs.len() as u64, started.elapsed());
             for (a, ok) in accs.into_iter().zip(ok) {
-                if ok && self.acc.insert(&a) {
-                    self.forward(WxsdMsg::Accuse(a), &mut out);
+                // New to the set means not forwarded yet, so no digest is
+                // kept for it.
+                if ok && self.accuse(&a) {
+                    out.push(Outgoing::all(WxsdMsg::Accuse(a)));
                 }
             }
         }
 
-        // Votes' BLS parts, one pairing per distinct body for the round.
+        // Votes' BLS parts, one pairing per distinct body for the round;
+        // `usable[k]` is the verdict on `signed[k]`.
+        let mut usable = vec![false; signed.len()];
         if self.config.aggregate_votes {
-            let votes: Vec<Signed<Vote>> = signed
-                .iter()
-                .filter_map(|m| match m {
-                    WxsdMsg::Vote(v) if self.epoch_relevant(clock, v.body.epoch) => Some(v.clone()),
-                    _ => None,
-                })
-                .collect();
-            let authentic: Vec<Signed<Vote>> = votes
-                .into_iter()
-                .filter(|v| self.check_signed(ctx, domain::WXSD_VOTE, v))
-                .collect();
-            self.check_bls_votes(ctx, &authentic);
+            let mut at = Vec::new();
+            let mut votes: Vec<Signed<Vote>> = Vec::new();
+            for (k, m) in signed.iter().enumerate() {
+                if let WxsdMsg::Vote(v) = m
+                    && self.epoch_relevant(clock, v.body.epoch)
+                    && self.check_signed(ctx, domain::WXSD_VOTE, v, Some(v.body.epoch))
+                {
+                    at.push(k);
+                    votes.push(v.clone());
+                }
+            }
+            for (k, ok) in at.into_iter().zip(self.check_bls_votes(ctx, &votes)) {
+                usable[k] = ok;
+            }
         }
 
         // Signed protocol messages: record the first body per node and type,
         // turn a second one into equivocation evidence.
-        for msg in signed {
+        for (k, msg) in signed.into_iter().enumerate() {
             let (new, equivocation) = match msg {
                 WxsdMsg::Propose(p) => {
                     if !self.epoch_relevant(clock, p.body.epoch)
                         || p.from != self.leader(p.body.epoch)
-                        || !self.check_signed(ctx, domain::WXSD_PROPOSE, p)
+                        || !self.check_signed(ctx, domain::WXSD_PROPOSE, p, Some(p.body.epoch))
                     {
                         continue;
                     }
@@ -1003,13 +1096,23 @@ impl RoundMachine for Wxsd {
                         .epochs
                         .entry(p.body.epoch)
                         .or_insert_with(|| EpochState::new(n));
-                    Self::record(&mut st.proposal, p, Equivocation::Propose)
+                    let recorded = Self::record(&mut st.proposal, p, Equivocation::Propose);
+                    if recorded.0 {
+                        st.proposal_digest = Some(value_digest(self.instance, &p.body.value));
+                    }
+                    recorded
                 }
                 WxsdMsg::Vote(v) => {
-                    if !self.epoch_relevant(clock, v.body.epoch)
-                        || !self.check_signed(ctx, domain::WXSD_VOTE, v)
-                        || (self.config.aggregate_votes && !self.bls_ok(v))
-                    {
+                    if !self.epoch_relevant(clock, v.body.epoch) {
+                        continue;
+                    }
+                    // With aggregation on, the vote was checked above.
+                    let ok = if self.config.aggregate_votes {
+                        usable[k]
+                    } else {
+                        self.check_signed(ctx, domain::WXSD_VOTE, v, Some(v.body.epoch))
+                    };
+                    if !ok {
                         continue;
                     }
                     let st = self
@@ -1020,7 +1123,7 @@ impl RoundMachine for Wxsd {
                 }
                 WxsdMsg::Commit(c) => {
                     if !self.epoch_relevant(clock, c.body.epoch)
-                        || !self.check_signed(ctx, domain::WXSD_COMMIT, c)
+                        || !self.check_signed(ctx, domain::WXSD_COMMIT, c, Some(c.body.epoch))
                     {
                         continue;
                     }
@@ -1032,8 +1135,9 @@ impl RoundMachine for Wxsd {
                 }
                 WxsdMsg::Accuse(_) | WxsdMsg::Equivocation(_) => unreachable!("sorted out above"),
             };
+            // The first message in its slot has not been forwarded before.
             if new {
-                self.forward(msg.clone(), &mut out);
+                out.push(Outgoing::all(msg.clone()));
             }
             if let Some(eq) = equivocation {
                 let from = match &eq {
@@ -1069,7 +1173,7 @@ impl RoundMachine for Wxsd {
                     tracing::error!(node = self.me(), "terminated on a digest without its value");
                     None
                 });
-                self.output = Some(value);
+                self.output = Some(value.map(|v| v.to_vec()));
                 self.output_epoch = Some(epoch);
                 ctx.metrics.decided(round);
                 return out;
@@ -1103,6 +1207,8 @@ impl RoundMachine for Wxsd {
                         return out;
                     }
                     self.epochs.remove(&clock.epoch.saturating_sub(1));
+                    self.checked = self.checked.split_off(&clock.epoch);
+                    self.rejected = self.rejected.split_off(&clock.epoch);
                     self.epochs.insert(next, EpochState::new(n));
                     if self.leader(next) == self.me() {
                         let msg = self.propose(next);
@@ -1114,7 +1220,7 @@ impl RoundMachine for Wxsd {
         out
     }
 
-    fn output(&self) -> Option<&Value> {
+    fn output(&self) -> Option<&Option<Vec<u8>>> {
         self.output.as_ref()
     }
 
@@ -1152,7 +1258,7 @@ impl Broadcast for Wxsd {
 
     fn absorb_accusations(&mut self, accs: &[Accusation]) {
         for a in accs {
-            self.acc.insert(a);
+            self.accuse(a);
         }
     }
 }
@@ -1169,7 +1275,7 @@ mod tests {
     #[test]
     fn messages_round_trip_through_the_wire() {
         let (kr, keys) = keyring::generate(Params::new(4, 1).unwrap(), 7, 1);
-        let digest = value_digest(3, &Some(b"v".to_vec()));
+        let digest = value_digest(3, &Some(Arc::from(&b"v"[..])));
         let body = Vote {
             epoch: 1,
             ballot: Ballot::For(digest),
@@ -1187,7 +1293,7 @@ mod tests {
                 domain::WXSD_PROPOSE,
                 Proposal {
                     epoch: 2,
-                    value: Some(b"v".to_vec()),
+                    value: Some(Arc::from(&b"v"[..])),
                     evidence: Some(Evidence {
                         epoch: 1,
                         digest,

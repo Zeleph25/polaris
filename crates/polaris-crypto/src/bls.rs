@@ -104,16 +104,29 @@ impl Public {
 
     pub fn verify(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {
         if memo::is_enabled() {
-            let key = memo::Key::new("bls")
-                .part(&self.bytes)
-                .part(tag)
-                .part(&run_id.to_le_bytes())
-                .part(body)
-                .part(&sig.0)
-                .finish();
+            let key = self.memo_key(tag, run_id, body, sig);
             return memo::or_check(key, || self.verify_now(tag, run_id, body, sig));
         }
         self.verify_now(tag, run_id, body, sig)
+    }
+
+    /// What the memo knows of this check, without doing it: `None` when
+    /// the memo is off or has not seen it.
+    pub fn verify_known(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> Option<bool> {
+        if !memo::is_enabled() {
+            return None;
+        }
+        memo::lookup(&self.memo_key(tag, run_id, body, sig))
+    }
+
+    fn memo_key(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> crate::hash::Digest {
+        memo::Key::new("bls")
+            .part(&self.bytes)
+            .part(tag)
+            .part(&run_id.to_le_bytes())
+            .part(body)
+            .part(&sig.0)
+            .finish()
     }
 
     fn verify_now(&self, tag: &[u8], run_id: u64, body: &[u8], sig: &Sig) -> bool {

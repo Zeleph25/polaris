@@ -52,7 +52,7 @@ polaris-proto = { path = "crates/polaris-proto" }
 polaris-sim = { path = "crates/polaris-sim" }
 
 # serialization (postcard: serde-native, compact varints, deterministic)
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 postcard = { version = "1", features = ["use-std"] }
 serde_json = "1"
 

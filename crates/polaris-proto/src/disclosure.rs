@@ -1,5 +1,7 @@
 //! Signed inputs and the verifiable vector a LearnOrExpose leader produces.
 
+use std::sync::Arc;
+
 use polaris_core::{NodeId, NodeSet};
 use polaris_crypto::domain;
 use polaris_crypto::ed25519;
@@ -12,7 +14,9 @@ use crate::accusations::AccusationProof;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Disclosure {
     pub sender: NodeId,
-    pub value: Vec<u8>,
+    /// Shared, so that every instance of a node holds one copy; the wire
+    /// format is that of the bytes.
+    pub value: Arc<[u8]>,
     pub sig: ed25519::Sig,
 }
 
@@ -21,7 +25,7 @@ impl Disclosure {
         let sig = ed25519::sign(&keys.ed25519, domain::DISCLOSE, run_id, &value);
         Self {
             sender: keys.id,
-            value,
+            value: value.into(),
             sig,
         }
     }
@@ -96,7 +100,7 @@ impl VerifiableVector {
     pub fn values(&self) -> Vec<Option<Vec<u8>>> {
         self.entries
             .iter()
-            .map(|e| e.as_ref().map(|d| d.value.clone()))
+            .map(|e| e.as_ref().map(|d| d.value.to_vec()))
             .collect()
     }
 
@@ -124,7 +128,7 @@ mod tests {
         let d = Disclosure::sign(&keys[1], kr.run_id, b"m1".to_vec());
         assert!(d.verify(&kr));
         let mut forged = d.clone();
-        forged.value = b"m2".to_vec();
+        forged.value = Arc::from(&b"m2"[..]);
         assert!(!forged.verify(&kr));
         let mut relabeled = d.clone();
         relabeled.sender = 2;

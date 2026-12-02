@@ -113,7 +113,11 @@ impl World {
                 match &out.entries[usize::from(j)] {
                     Some(d) => {
                         assert_eq!(d.sender, j);
-                        assert_eq!(d.value, Self::value(j), "node {i}: wrong value for {j}");
+                        assert_eq!(
+                            &d.value[..],
+                            &Self::value(j)[..],
+                            "node {i}: wrong value for {j}"
+                        );
                     }
                     None => assert!(
                         self.byzantine.contains(j),
@@ -448,11 +452,11 @@ fn byzantine_leader_cannot_get_a_bad_vector_accepted() {
 
     // Replace an honest value with another one: the signature no longer matches.
     let mut forged = good.clone();
-    forged.entries[1].as_mut().unwrap().value = b"not what node 1 said".to_vec();
+    forged.entries[1].as_mut().unwrap().value = Arc::from(&b"not what node 1 said"[..]);
     rejected_everywhere(&forged, "honest value replaced");
 
     // Drop an honest entry and back it with every accusation the adversary can sign.
-    let mut acc = AccusationSet::new(8);
+    let mut acc = AccusationSet::new(w.kr.clone());
     for &b in &w.byzantine.iter().collect::<Vec<_>>() {
         for h in w.honest() {
             acc.insert(&Accusation::sign(&w.keys[usize::from(b)], RUN, h));

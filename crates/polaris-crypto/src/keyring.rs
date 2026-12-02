@@ -7,6 +7,7 @@
 //! [`MultiSig`](crate::bls::MultiSig) verification.
 
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
 use polaris_core::{NodeId, Params, ParamsError};
 use rand::{Rng, SeedableRng};
@@ -67,6 +68,12 @@ pub struct Keyring {
     ed25519: Vec<VerifyingKey>,
     bls: Vec<bls::Public>,
     pops: Vec<bls::Sig>,
+    /// Each node's verified signature on each `<accuse, target>`, at
+    /// `accuser * n + target`, once seen. A BLS signature is unique per key
+    /// and message, so a set of accusations keeps only its accusers per
+    /// target and takes the signatures from here; every clone of the
+    /// keyring shares the table, so a process holds each signature once.
+    accusation_sigs: Arc<RwLock<Vec<Option<bls::Sig>>>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,6 +113,28 @@ impl Keyring {
 
     pub fn prf(&self) -> Prf {
         Prf::new(self.crs)
+    }
+
+    /// The verified signature of `accuser` on `<accuse, target>`, if noted.
+    pub fn accusation_sig(&self, accuser: NodeId, target: NodeId) -> Option<bls::Sig> {
+        self.accusation_sigs.read().expect("keyring lock")[self.accusation_slot(accuser, target)]
+    }
+
+    /// Notes a verified signature of `accuser` on `<accuse, target>`.
+    pub fn note_accusation_sig(&self, accuser: NodeId, target: NodeId, sig: bls::Sig) {
+        let slot = self.accusation_slot(accuser, target);
+        if self.accusation_sigs.read().expect("keyring lock")[slot].is_some() {
+            return;
+        }
+        self.accusation_sigs.write().expect("keyring lock")[slot] = Some(sig);
+    }
+
+    fn accusation_slot(&self, accuser: NodeId, target: NodeId) -> usize {
+        usize::from(accuser) * self.n() + usize::from(target)
+    }
+
+    fn accusation_table(n: usize) -> Arc<RwLock<Vec<Option<bls::Sig>>>> {
+        Arc::new(RwLock::new(vec![None; n * n]))
     }
 
     pub fn to_toml(&self) -> Result<String, KeyringError> {
@@ -165,6 +194,7 @@ impl Keyring {
             ed25519,
             bls: bls_keys,
             pops,
+            accusation_sigs: Self::accusation_table(params.n),
         })
     }
 
@@ -271,6 +301,7 @@ pub fn generate(params: Params, run_id: u64, seed: u64) -> (Keyring, Vec<NodeKey
         ed25519: nodes.iter().map(|k| k.ed25519.verifying_key()).collect(),
         bls: nodes.iter().map(|k| k.bls.public()).collect(),
         pops: nodes.iter().map(|k| k.bls.prove_possession()).collect(),
+        accusation_sigs: Keyring::accusation_table(params.n),
     };
     (keyring, nodes)
 }

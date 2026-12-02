@@ -244,9 +244,9 @@ impl<B: Broadcast> Compiler<B> {
     ) -> Self {
         let n = keyring.n();
         let sub = Ctx::new(keys.id, keyring.params, keyring.run_id);
-        let termination_skew = make_bb(0, 0, None, &AccusationSet::new(n)).termination_skew();
+        let termination_skew =
+            make_bb(0, 0, None, &AccusationSet::new(keyring.clone())).termination_skew();
         Self {
-            keyring,
             keys,
             config,
             make_bb,
@@ -254,7 +254,8 @@ impl<B: Broadcast> Compiler<B> {
             input: Some(input),
             known: vec![None; n],
             sent: NodeSet::empty(n),
-            shared: AccusationSet::new(n),
+            shared: AccusationSet::new(keyring.clone()),
+            keyring,
             views: BTreeMap::new(),
             results: BTreeMap::new(),
             scan: 1,
@@ -419,7 +420,7 @@ impl<B: Broadcast> Compiler<B> {
     /// `VerifyVec_out` at this node, on what the broadcast delivered.
     fn accept(&mut self, ctx: &mut Ctx, delivered: Option<Vec<u8>>) -> Option<VerifiableVector> {
         let bytes = delivered?;
-        let vv: VerifiableVector = wire::decode(&bytes).ok()?;
+        let mut vv: VerifiableVector = wire::decode(&bytes).ok()?;
         let started = Instant::now();
         let ok = vv.verify(self.keys.id, &self.keyring);
         let sigs =
@@ -427,6 +428,15 @@ impl<B: Broadcast> Compiler<B> {
         ctx.metrics.verified(sigs as u64, started.elapsed());
         if ok {
             self.learn_from(&vv.entries);
+            // A vector waits for the ordered scan; it shares the values this
+            // node holds rather than keeping the decoded copies.
+            for (e, known) in vv.entries.iter_mut().zip(&self.known) {
+                if let (Some(d), Some(k)) = (e, known)
+                    && d.value == k.value
+                {
+                    d.value = k.value.clone();
+                }
+            }
             Some(vv)
         } else {
             None
@@ -436,7 +446,11 @@ impl<B: Broadcast> Compiler<B> {
     fn decide(&mut self, ctx: &mut Ctx, round: Round, view: View, vv: VerifiableVector) {
         self.output = Some(IcOutput {
             view,
-            values: vv.entries.into_iter().map(|e| e.map(|d| d.value)).collect(),
+            values: vv
+                .entries
+                .into_iter()
+                .map(|e| e.map(|d| d.value.to_vec()))
+                .collect(),
         });
         ctx.metrics.decided(round);
         ctx.metrics.retag(view, "decided");

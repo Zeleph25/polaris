@@ -312,20 +312,22 @@ them), or `wxsd-chaos` (WXSD only: leaders propose two values, voters
 equivocate, attach BLS parts that do not verify or vote late, committers
 attach evidence that does not verify or commit late, and garbage-signed
 copies of seen messages are flooded); honest nodes get the same files as on the network, and the
-simulator counts rounds, messages, bytes and signature work exactly, so
-only wall-clock time is missing from those rows. Every node in the
-simulator checks the same signatures, so `polaris sim` checks each
-distinct one once and gives every node the result (decision 18 in
+simulator counts rounds, messages and bytes exactly, so only
+wall-clock time and the signature work are missing from those rows. Every
+node in the simulator checks the same signatures, so `polaris sim` checks
+each distinct one once and gives every node the result (decision 18 in
 docs/design.md; `--no-memo` checks everything at every node): the counts
-of checks are the network's, the time the simulator reports for them is
-not. A round's messages are kept once and every node
-reads them (decision 19), and `--threads k` runs a round's nodes on `k`
-threads (decision 20; `threads` in an experiment file does the same for
-`run.py` and `crossover.py`); neither changes a result. `eval/compare_sims.py`
-runs two binaries over every protocol and adversary at small n and diffs
-everything they write but that time, which is how a change to the
-simulator is shown to leave the results alone; `tests/sim_threads.rs`
-does the same for the thread count and the memo within one binary:
+and time of checks it reports are its own, the network runner's are the
+measurement. A round's messages are kept once and every node
+reads them (decision 19), each distinct one once (decision 21;
+`--every-copy` delivers every copy), and `--threads k` runs a round's
+nodes on `k` threads (decision 20; `threads` in an experiment file does
+the same for `run.py` and `crossover.py`); none changes a result.
+`eval/compare_sims.py` runs two binaries over every protocol and
+adversary at small n and diffs everything they write but the counts and
+time of signature checks, which is how a change to the simulator is
+shown to leave the results alone; `tests/sim_threads.rs` does the same
+for the thread count, the memo and the copies within one binary:
 
 ```
 cargo run --release -- sim --protocol ic --broadcast wxsd --n 32 --t 16 --adversary mixed --seed 1 --out runs/sim

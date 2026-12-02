@@ -93,7 +93,7 @@ impl LearnOrExpose {
         );
         Self {
             rounds: keyring.params.loe_rounds(),
-            acc: AccusationSet::new(n),
+            acc: AccusationSet::new(keyring.clone()),
             keyring,
             keys,
             leader,
@@ -344,7 +344,7 @@ impl RoundMachine for LearnOrExpose {
                 frontier.union_with(&near);
             }
             for x in frontier.iter() {
-                let a = Accusation::sign(&self.keys, self.keyring.run_id, x);
+                let a = Accusation::by(&self.keys, &self.keyring, x);
                 if self.acc.insert(&a) {
                     self.stats.accusations_sent += 1;
                     self.stats.accusations_added += 1;

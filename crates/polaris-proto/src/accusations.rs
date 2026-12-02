@@ -7,6 +7,8 @@
 //! [`MultiSig`] with an n-bit signer set, so a proof is `O(n^2 + nkappa)` bits.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use polaris_core::{NodeId, NodeSet, Params};
 use polaris_crypto::bls::{self, MultiSig};
@@ -37,6 +39,19 @@ impl Accusation {
         }
     }
 
+    /// `keys.id -> target` with the signature the keyring has noted for the
+    /// pair, which is the one signing would produce again, or a fresh one.
+    pub fn by(keys: &NodeKeys, keyring: &Keyring, target: NodeId) -> Self {
+        match keyring.accusation_sig(keys.id, target) {
+            Some(sig) => Self {
+                accuser: keys.id,
+                target,
+                sig,
+            },
+            None => Self::sign(keys, keyring.run_id, target),
+        }
+    }
+
     /// Well-formed (distinct known ids) and correctly signed.
     pub fn verify(&self, keyring: &Keyring) -> bool {
         self.well_formed(keyring.n())
@@ -64,8 +79,14 @@ pub fn verify_many(keyring: &Keyring, accs: &[Accusation]) -> Vec<bool> {
     let mut groups: BTreeMap<NodeId, Vec<usize>> = BTreeMap::new();
     let mut seen = std::collections::HashSet::new();
     for (i, a) in accs.iter().enumerate() {
-        if a.well_formed(n) && seen.insert((a.accuser, a.target)) {
-            groups.entry(a.target).or_default().push(i);
+        if !a.well_formed(n) || !seen.insert((a.accuser, a.target)) {
+            continue;
+        }
+        // A BLS signature is unique per key and message: a pair the keyring
+        // has a verified signature for is valid exactly when it carries it.
+        match keyring.accusation_sig(a.accuser, a.target) {
+            Some(known) => ok[i] = known == a.sig,
+            None => groups.entry(a.target).or_default().push(i),
         }
     }
     for (target, idxs) in groups {
@@ -77,25 +98,33 @@ pub fn verify_many(keyring: &Keyring, accs: &[Accusation]) -> Vec<bool> {
                 });
         for i in idxs {
             ok[i] = batch_ok || accs[i].verify(keyring);
+            if ok[i] {
+                keyring.note_accusation_sig(accs[i].accuser, target, accs[i].sig);
+            }
         }
     }
     ok
 }
 
-/// Every verified accusation seen so far, by target.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Every verified accusation seen so far, by target. The signatures live
+/// in the keyring's table, one per `(accuser, target)` for the process, so
+/// a set is `n` bits per target however many instances hold it.
+#[derive(Clone)]
 pub struct AccusationSet {
+    keyring: Arc<Keyring>,
     n: usize,
-    /// `by_target[b]` maps accuser -> signature.
-    by_target: Vec<BTreeMap<NodeId, bls::Sig>>,
+    /// `by_target[b]`: the accusers of `b`.
+    by_target: Vec<NodeSet>,
     len: usize,
 }
 
 impl AccusationSet {
-    pub fn new(n: usize) -> Self {
+    pub fn new(keyring: Arc<Keyring>) -> Self {
+        let n = keyring.n();
         Self {
+            keyring,
             n,
-            by_target: (0..n).map(|_| BTreeMap::new()).collect(),
+            by_target: (0..n).map(|_| NodeSet::empty(n)).collect(),
             len: 0,
         }
     }
@@ -105,17 +134,23 @@ impl AccusationSet {
         if acc.accuser == acc.target {
             return false;
         }
-        let new = self.by_target[usize::from(acc.target)]
-            .insert(acc.accuser, acc.sig)
-            .is_none();
+        let new = self.by_target[usize::from(acc.target)].insert(acc.accuser);
         if new {
             self.len += 1;
+            self.keyring
+                .note_accusation_sig(acc.accuser, acc.target, acc.sig);
         }
         new
     }
 
     pub fn contains(&self, accuser: NodeId, target: NodeId) -> bool {
-        self.by_target[usize::from(target)].contains_key(&accuser)
+        self.by_target[usize::from(target)].contains(accuser)
+    }
+
+    fn sig(&self, accuser: NodeId, target: NodeId) -> bls::Sig {
+        self.keyring
+            .accusation_sig(accuser, target)
+            .expect("a listed accusation's signature was noted")
     }
 
     pub fn len(&self) -> usize {
@@ -127,16 +162,17 @@ impl AccusationSet {
     }
 
     pub fn accusers_of(&self, target: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.by_target[usize::from(target)].keys().copied()
+        self.by_target[usize::from(target)].iter()
     }
 
     /// Every accusation with its signature, by target then accuser.
     pub fn iter(&self) -> impl Iterator<Item = Accusation> + '_ {
-        self.by_target.iter().enumerate().flat_map(|(b, m)| {
-            m.iter().map(move |(&a, &sig)| Accusation {
+        self.by_target.iter().enumerate().flat_map(move |(b, m)| {
+            let target = NodeId::try_from(b).expect("fits");
+            m.iter().map(move |a| Accusation {
                 accuser: a,
-                target: NodeId::try_from(b).expect("fits"),
-                sig,
+                target,
+                sig: self.sig(a, target),
             })
         })
     }
@@ -149,8 +185,8 @@ impl AccusationSet {
     /// The edges `(accuser, target)` of the accusation graph.
     pub fn edges(&self) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
         self.by_target.iter().enumerate().flat_map(|(b, m)| {
-            m.keys()
-                .map(move |&a| (a, NodeId::try_from(b).expect("fits")))
+            let target = NodeId::try_from(b).expect("fits");
+            m.iter().map(move |a| (a, target))
         })
     }
 
@@ -165,18 +201,33 @@ impl AccusationSet {
             per_target: self
                 .by_target
                 .iter()
-                .map(|m| {
+                .enumerate()
+                .map(|(b, m)| {
+                    let target = NodeId::try_from(b).expect("fits");
                     if m.is_empty() {
                         None
                     } else {
                         Some(
-                            MultiSig::aggregate(self.n, m.iter().map(|(&a, &s)| (a, s)))
+                            MultiSig::aggregate(self.n, m.iter().map(|a| (a, self.sig(a, target))))
                                 .expect("non-empty, distinct, well-formed signatures"),
                         )
                     }
                 })
                 .collect(),
         }
+    }
+}
+
+impl PartialEq for AccusationSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.by_target == other.by_target
+    }
+}
+impl Eq for AccusationSet {}
+
+impl fmt::Debug for AccusationSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.edges()).finish()
     }
 }
 
@@ -290,7 +341,7 @@ mod tests {
     #[test]
     fn set_aggregates_into_a_verifying_proof() {
         let (kr, keys) = setup(5, 2);
-        let mut set = AccusationSet::new(5);
+        let mut set = AccusationSet::new(Arc::new(kr.clone()));
         assert!(set.insert(&Accusation::sign(&keys[0], kr.run_id, 4)));
         assert!(set.insert(&Accusation::sign(&keys[1], kr.run_id, 4)));
         assert!(!set.insert(&Accusation::sign(&keys[1], kr.run_id, 4)));

@@ -690,6 +690,67 @@ that record it.
     the run; the campaign's largest runs, which fit only two at a time
     before decision 19, are the ones to measure it on.
 
+21. **The simulator scales past n = 64.** The scaling campaign runs the
+    compiler at `n = 128, 256` and `512`, where the simulator of decision
+    19 did not fit: profiled at `n = 64, t = 48`, a compiler run under the
+    WXSD adversary took 92 s and 1.0 GB, under the mixed adversary 16 s
+    and 1.2 GB for 30 rounds, and both grew about as `n^3`.
+
+    *What happened.* Memory went four ways. A node's view of a round held
+    every copy of a message addressed to it, about `n` per message, and
+    the round's outboxes held every copy as a full message, the mixed
+    adversary's selective nodes having cloned each broadcast once per
+    recipient. Every instance of every node kept the signatures of its
+    accusation set, `n^2` of them, and the digests of every message it had
+    checked or forwarded. Every node kept its own copy of every value, in
+    proposals, disclosures and accepted vectors, and every epoch's slots
+    for `n` votes and commits whether they arrived or not. Time went to
+    the same copies, to one BLS pairing per node for every vote part the
+    chaos adversary corrupts, to the trust graph rebuilt every round, to a
+    breadth-first search per missing sender per TrustCast check, to the
+    proposal's value hashed again every round, to signing the same
+    accusation in every instance, and to re-verifying evidence already
+    rejected.
+
+    *The change.* A view holds each distinct message once, the first copy
+    in delivery order, while the received counters see every copy; no
+    machine or adversary reads who forwarded a message, every one drops a
+    message it already holds, and the first copy keeps its place, so the
+    machines do the same with or without the copies (`--every-copy`
+    delivers them all). The driver keeps a round's distinct messages in a
+    pool keyed by digest, a sender's outbox as eight bytes per copy, and
+    the first copy sent to all of each message once for every recipient,
+    so a view costs the distinct messages rather than the copies. A
+    message to some of the nodes carries the set (`Dest::Set`). An
+    accusation set is `n` bits per target; the keyring holds each verified
+    accusation signature once, a BLS signature being unique per key and
+    message, and verifies a known pair by comparison. Values are shared
+    (`Arc<[u8]>`, the wire format unchanged) and an accepted vector takes
+    the node's copies; an epoch's slots are boxed; the digests of checked
+    messages and of rejected evidence go with their epoch. The graph is
+    rebuilt when accusations or removals change it, a TrustCast check
+    searches from all missing senders at once with set operations, the
+    proposal's digest is computed once, a node signs each accusation once
+    per run, and vote parts the process has checked stay out of a batch,
+    so one bad part costs one pairing per process.
+
+    *What it keeps.* Every result but the counts of signature checks:
+    `eval/compare_sims.py` finds no difference against the reference
+    binary in anything else it writes, `tests/sim_threads.rs` compares a
+    run with every copy delivered, and the simulator still matches the
+    TCP runner. A simulator run's count of checks now depends on what the
+    process had already checked, as its time for them did since decision
+    18, so `compare_sims.py` ignores both; the network runner counts as
+    before.
+
+    *What it measures.* On a 2-core machine, `n = 64, t = 48` under the
+    WXSD adversary (291 rounds) goes from 92 s and 1.0 GB to 53 s and
+    161 MB, under the mixed adversary (30 rounds) from 16 s and 1.2 GB to
+    1.3 s and 27 MB; `n = 128, t = 96` takes 70 s and 295 MB (165 rounds)
+    under the WXSD adversary and 6.4 s and 138 MB under the mixed one.
+    What is left is the protocol's own work per node and round, which is
+    what the campaign measures.
+
 ## Testing
 
 - Unit and property tests per crate (`cargo test --workspace`).

@@ -116,7 +116,10 @@ fn crafted(seed: u64) -> (Scenario, Vec<Crafted>) {
         accepted: false,
     });
     let mut v = base.clone();
-    v.entries[usize::from(h)].as_mut().unwrap().value.push(b'!');
+    let entry = v.entries[usize::from(h)].as_mut().unwrap();
+    let mut altered = entry.value.to_vec();
+    altered.push(b'!');
+    entry.value = altered.into();
     variants.push(Crafted {
         name: "alter an honest value",
         vector: v,
