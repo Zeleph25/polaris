@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Checks the paper's claims against the runs under a results directory.
+"""Checks the paper's claims against the runs under results directories.
 
-    eval/claims.py eval/results/crossover [--polaris target/release/polaris]
-        [--views 100] [--sweep sweep.log]
+    eval/claims.py eval/results/crossover [eval/results/scale ...]
+        [--polaris target/release/polaris] [--views 100] [--sweep sweep.log]
 
 Reads every finished run in the layout of crossover.py and run.py
 (<experiment>/n<n>-t<t>/rep<k>/run.json and runs/) and writes claims.md and
-claims.csv next to them: one row per cell and claim, with the prediction,
-the observation and a verdict. The leader of a view is recomputed from the
+claims.csv under the first directory: one row per cell and claim, with the
+prediction, the observation and a verdict. Several directories are read as
+one campaign, so the sizes of one can continue those of another. The
+leader of a view is recomputed from the
 run's seed with `polaris keygen` (the crs) and HMAC-SHA-256, as
 polaris-crypto/src/prf.rs does, so no run has to record it.
 
@@ -311,19 +313,20 @@ def passes(row, key):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("results")
+    ap.add_argument("results", nargs="+", help="results directories, read as one campaign")
     ap.add_argument("--polaris", default="target/release/polaris", help="for the crs of each seed")
     ap.add_argument("--views", type=int, default=100, help="views whose leaders are drawn per seed")
     ap.add_argument("--sweep", help="output of the LearnOrExpose sweep")
     args = ap.parse_args()
-    root = Path(args.results)
+    roots = [Path(r) for r in args.results]
+    root = roots[0]
     leaders = Leaders(args.polaris)
     if leaders.missing:
         print(f"{args.polaris} not found: the checks that need the leaders are skipped")
 
     cells = defaultdict(list)
     skipped = 0
-    for run_json in sorted(root.glob("*/n*-t*/rep*/run.json")):
+    for run_json in sorted(f for r in roots for f in r.glob("*/n*-t*/rep*/run.json")):
         r = read_run(run_json.parent, leaders, args.views)
         if r is None:
             skipped += 1

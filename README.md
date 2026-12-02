@@ -51,7 +51,7 @@ polaris/                   root package: the node binary
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
     crossover_report.py    the crossover ratios with bootstrap intervals, and the figure
-    claims.py              checks the paper's claims against a results directory
+    claims.py              checks the paper's claims against results directories
     compare_sims.py        checks that two binaries give the same simulator results
     round_search.py        the shortest round length at which network runs keep up
     honest_majority.py     Apollo and Sync HotStuff on loopback, next to polaris
@@ -606,7 +606,13 @@ runs of a campaign, every honest node's files of every finished run:
 python3 eval/claims.py eval/results/crossover
 python3 eval/crossover.py eval/claims.toml --out eval/results/claims --jobs 48 --reserve-gb 32
 python3 eval/claims.py eval/results/claims
+python3 eval/crossover.py eval/scale.toml --out eval/results/scale --jobs 12 --reserve-gb 64
+python3 eval/claims.py eval/results/crossover eval/results/scale
 ```
+
+Several directories are read as one campaign, so the last line checks the
+sizes of `eval/scale.toml` (n = 128, 256 and 512) after the crossover
+campaign's (n = 10 to 64).
 
 Per run: consistency and validity of the decided vector, honest decisions
 within `Delta_sim` rounds of each other, one decided view `U*` at or
