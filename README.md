@@ -631,7 +631,8 @@ the compiler's decision round across `n` at fixed `t / n` (constant,
 where `n` parallel broadcasts grow like `log n`), the growth of the bytes
 of both, and the bytes of the dissemination step against
 `(n - 1) (L_in + 64)` per node. The script writes `claims.md` and
-`claims.csv` next to the runs and lists every failed check with its
+`claims.csv` next to the runs, with `runs.csv`, one row per run with the
+facts the checks are made on, and lists every failed check with its
 seed. `eval/claims.toml` adds the seeds the distributions need: 200 per
 cell at n = 16 and 32, 50 at n = 64, of the compiler's main cells under
 both attacks; the first 20 repeat the campaign's. On the 48-core server

@@ -6,8 +6,9 @@
 
 Reads every finished run in the layout of crossover.py and run.py
 (<experiment>/n<n>-t<t>/rep<k>/run.json and runs/) and writes claims.md and
-claims.csv under the first directory: one row per cell and claim, with the
-prediction, the observation and a verdict. Several directories are read as
+claims.csv under the first directory, one row per cell and claim with the
+prediction, the observation and a verdict, and runs.csv, one row per run
+with the facts the claims are checked on. Several directories are read as
 one campaign, so the sizes of one can continue those of another. The
 leader of a view is recomputed from the
 run's seed with `polaris keygen` (the crs) and HMAC-SHA-256, as
@@ -219,6 +220,28 @@ CHECKS = [
 ]
 
 
+RUN_FIELDS = ("experiment", "protocol", "n", "t", "seed", "decision", "latency", "u_star", "x",
+              "views_started", "bound", "bb_max", "bb_views", "bytes", "failed")
+
+
+def run_row(run, res, facts):
+    """One run's facts for runs.csv: what the figures and the per-cell
+    rows are made of."""
+    bb = facts.get("bb", {})
+    u_star = facts.get("u_star") or 0
+    return {
+        "experiment": run["meta"]["experiment"], "protocol": run["meta"]["protocol"],
+        "n": run["n"], "t": run["t"], "seed": run["seed"],
+        "decision": facts["decision"], "latency": facts["latency"],
+        "u_star": facts.get("u_star"), "x": facts.get("x"),
+        "views_started": facts.get("views_started"), "bound": facts.get("bound"),
+        "bb_max": max((bb[v] for v in range(1, u_star + 1) if v in bb), default=None),
+        "bb_views": ";".join(f"{v}:{bb[v]}" for v in sorted(bb)),
+        "bytes": statistics.mean(nd["bytes"] for nd in run["nodes"].values()),
+        "failed": ";".join(k for k, v in res.items() if v is False),
+    }
+
+
 def summarize(cell, runs, results, views):
     """One cell's row: pass counts, the election, the latency and the bytes."""
     exp, n, t = cell
@@ -336,14 +359,16 @@ def main():
         print(f"skipped {skipped} unfinished run(s)")
 
     rows = []
+    run_rows = []
     failures = []
     for cell in sorted(cells):
         runs = cells[cell]
         results = [check_run(r) for r in runs]
-        for r, (res, _) in zip(runs, results):
+        for r, (res, facts) in zip(runs, results):
             for key, label in CHECKS:
                 if res[key] is False:
                     failures.append(f"{cell[0]} n={cell[1]} t={cell[2]} seed {r['seed']}: {label}")
+            run_rows.append(run_row(r, res, facts))
         rows.append(summarize(cell, runs, results, args.views))
 
     fields = sorted({k for row in rows for k in row}, key=lambda k: (k not in ("experiment", "n", "t", "runs"), k))
@@ -351,6 +376,10 @@ def main():
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(rows)
+    with open(root / "runs.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(RUN_FIELDS))
+        w.writeheader()
+        w.writerows(run_rows)
 
     lines = ["# The paper's claims against the runs", "",
              f"{sum(len(v) for v in cells.values())} finished runs in {len(cells)} cells; "
