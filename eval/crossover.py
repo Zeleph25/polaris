@@ -266,6 +266,7 @@ def main():
                 "rep": job["rep"], "tier": job["tier"], "input_bytes": exp.get("input_bytes", 0),
                 "hosts": ["localhost"], "round_ms": None, "worker_threads": None,
                 "byzantine": exp.get("byzantine", job["t"]), "adversary": exp.get("adversary", "mixed"),
+                "loe_rounds": exp.get("loe_rounds", "paper"),
                 "view_spacing": exp.get("view_spacing"), "share_disclosures": bool(exp.get("share_disclosures")),
                 "exit_codes": [p.returncode], "ok": status == "ok", "status": status,
                 "wall_s": round(elapsed, 1), "peak_rss_mb": round(job["peak"], 1),

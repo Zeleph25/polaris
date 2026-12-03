@@ -139,9 +139,14 @@ cargo run --release -- node --config cluster/node-0.toml   # and node-1, node-2,
 cargo run --release -- keygen --n 8 --t 4 --out keys
 ```
 
-`--view-spacing` sets `c` for `ic` (default R; `0` makes the views
-sequential, the next starting only when the previous broadcast delivered
-without a decision), `--input-bytes` the size of every node's input
+`--loe-rounds` sets the rounds of each LearnOrExpose instance for `ic`:
+`paper` (the default, `R = ceil(2n/(n-t)) + 1`), `diameter` (`R - 1`, the
+diameter bound of Claim 2 itself) or `layers` (the count the
+layer-counting diameter bound allows, `Params::layer_bound`, at most
+`R - 1`). `--view-spacing` sets `c` for `ic` (default: the LearnOrExpose
+round count; `0` makes the views sequential, the next starting only when
+the previous broadcast delivered without a decision), `--input-bytes` the
+size of every node's input
 (default: the short label `input-of-<i>`), `--aggregate-votes` makes
 WXSD send commit evidence as one BLS multi-signature instead of the signed
 votes, `--share-accusations` carries the accusations of finished
@@ -665,7 +670,12 @@ predicts. `crates/polaris-proto/tests/attacks.rs` attacks Lemma 6.1:
   expose the hidden node at round `2t / (n - t) + 1`, which is `R - 2` at
   every size of the campaign (and 10 of `R = 21` at `n = 10, t = 9`, where
   the bound `2n / (n - t)` is twice the longest path): `R` holds with one
-  round to spare beyond its `+ 1`.
+  round to spare beyond its `+ 1`. Counting the distance layers of the
+  pruned graph directly bounds its diameter by `Params::layer_bound - 1`,
+  one less than Claim 2 (two consecutive layers hold at least `n - t`
+  nodes), so the instance also works with that many rounds; the test runs
+  the chain again with `--loe-rounds layers`, which must still expose the
+  hidden node.
 - A Byzantine leader's edits of a valid output: an exposed or altered
   honest entry is rejected by every honest verifier, an exposed Byzantine
   node that disclosed or a re-signed Byzantine value is accepted by every

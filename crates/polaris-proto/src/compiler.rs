@@ -40,9 +40,12 @@ use crate::bb::wxsd::{Wxsd, WxsdConfig};
 use crate::disclosure::{Disclosure, Entries, VerifiableVector};
 use crate::learn_or_expose::{LearnOrExpose, LoeMsg};
 
-/// `c` and the view budget.
+/// `c`, `R` and the view budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompilerConfig {
+    /// Rounds of each LearnOrExpose instance; `R = ceil(2n/(n-t)) + 1` by
+    /// default.
+    pub loe_rounds: u32,
     /// Rounds between the starts of two consecutive views. The default is
     /// `R`, so that at most one LearnOrExpose instance runs at a time. `0`
     /// makes the views sequential: the next one starts only once the
@@ -77,11 +80,21 @@ pub struct CompilerConfig {
 impl CompilerConfig {
     pub fn for_params(params: Params) -> Self {
         Self {
+            loe_rounds: params.loe_rounds(),
             view_spacing: params.loe_rounds(),
             max_views: View::MAX,
             share_accusations: false,
             share_disclosures: false,
         }
+    }
+
+    /// Runs each LearnOrExpose instance for `rounds` rounds and keeps the
+    /// view spacing at `c = R` for that count; call `with_view_spacing`
+    /// afterwards for another `c`.
+    pub fn with_loe_rounds(mut self, rounds: u32) -> Self {
+        self.loe_rounds = rounds;
+        self.view_spacing = rounds;
+        self
     }
 
     pub fn sharing_disclosures(mut self) -> Self {
@@ -391,6 +404,7 @@ impl<B: Broadcast> Compiler<B> {
                 self.known.clone(),
                 self.shared.clone(),
             )
+            .with_rounds(self.config.loe_rounds)
         } else {
             LearnOrExpose::new(
                 self.keyring.clone(),
@@ -398,6 +412,7 @@ impl<B: Broadcast> Compiler<B> {
                 leader,
                 self.known.clone(),
             )
+            .with_rounds(self.config.loe_rounds)
         };
         let out = route_loe(
             view,
@@ -545,7 +560,7 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
                 }
             }
         }
-        let loe_rounds = self.keyring.params.loe_rounds();
+        let loe_rounds = self.config.loe_rounds;
         let mut finished = Vec::new();
         let mut learned = Vec::new();
         let views: Vec<View> = self.views.keys().copied().collect();

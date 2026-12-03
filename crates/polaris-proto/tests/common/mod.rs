@@ -72,6 +72,8 @@ pub struct Scenario {
     pub reached: Vec<Vec<bool>>,
     pub plan: Option<Plan>,
     pub early_return: bool,
+    /// Rounds of the instance; `R` unless set.
+    pub rounds: Option<u32>,
 }
 
 impl Scenario {
@@ -104,6 +106,7 @@ impl Scenario {
             reached,
             plan: None,
             early_return: false,
+            rounds: None,
         }
     }
 
@@ -154,6 +157,7 @@ impl Scenario {
             reached,
             plan: Some(Plan::Chain { cliques }),
             early_return: false,
+            rounds: None,
         }
     }
 
@@ -190,6 +194,16 @@ impl Scenario {
             .collect()
     }
 
+    /// Runs the instance for `rounds` rounds instead of `R`.
+    pub fn with_rounds(mut self, rounds: u32) -> Self {
+        self.rounds = Some(rounds);
+        self
+    }
+
+    pub fn rounds(&self) -> u32 {
+        self.rounds.unwrap_or(self.kr.params.loe_rounds())
+    }
+
     pub fn loe(&self, me: NodeId, leader: NodeId) -> LearnOrExpose {
         LearnOrExpose::new(
             self.kr.clone(),
@@ -197,6 +211,7 @@ impl Scenario {
             leader,
             self.entries(me),
         )
+        .with_rounds(self.rounds())
         .with_early_return(self.early_return)
     }
 
@@ -265,7 +280,7 @@ impl Scenario {
         let mut sim = Simulator::new(self.kr.params, RUN, nodes)
             .unwrap()
             .with_transcript(false);
-        let r = self.kr.params.loe_rounds();
+        let r = self.rounds();
         let decided = sim
             .run_until_decided(r + 2)
             .expect("every honest node outputs");
@@ -341,7 +356,7 @@ impl Scenario {
         let mut sim = Simulator::new(self.kr.params, RUN, nodes)
             .unwrap()
             .with_transcript(false);
-        sim.run_until_decided(self.kr.params.loe_rounds() + 2)
+        sim.run_until_decided(self.rounds() + 2)
             .expect("every honest node outputs");
         (leader, sim)
     }
@@ -546,16 +561,16 @@ impl Adversary<LearnOrExpose> for ChainMember {
     }
 }
 
-pub fn sweep(cases: &[(usize, usize)], seeds: u64, early_return: bool) {
+pub fn sweep(cases: &[(usize, usize)], seeds: u64, early_return: bool, rounds: fn(&Params) -> u32) {
     println!(
         "{:>4} {:>4} {:>3} {:>5} {:>2} {:>5} {:>5} {:>7} {:>6} {:>4} {:>9}",
         "n", "t", "f", "seed", "R", "res", "accs", "rejected", "proofB", "exp", "bytesSent"
     );
     for &(n, t) in cases {
         for seed in 0..seeds {
-            let s = Scenario::random(n, t, seed)
-                .with_early_return(early_return)
-                .run(seed);
+            let scenario = Scenario::random(n, t, seed).with_early_return(early_return);
+            let r = rounds(&scenario.kr.params);
+            let s = scenario.with_rounds(r).run(seed);
             println!(
                 "{:>4} {:>4} {:>3} {:>5} {:>2} {:>5} {:>5} {:>7} {:>6} {:>4} {:>9}",
                 s.n,

@@ -3,7 +3,8 @@
 //!
 //! - `chain_of_cliques`: the layering the diameter bound of Claim 2 allows,
 //!   against Progress. The hidden node must be exposed by round `R`; the
-//!   round it takes says how tight `R` is.
+//!   round it takes says how tight `R` is, and the instance is run again
+//!   with the rounds of `--loe-rounds layers`, which must still expose it.
 //! - `crafted_vectors`: a Byzantine leader's edits of a valid output,
 //!   against Output Soundness and Transferability. Every honest verifier
 //!   must reject an exposed or altered honest entry, may accept an exposed
@@ -25,17 +26,19 @@ use polaris_proto::trust_graph::TrustGraph;
 #[test]
 fn chain_of_cliques() {
     println!(
-        "{:>4} {:>4} {:>2} {:>7} {:>8} {:>7}",
-        "n", "t", "R", "cliques", "resolved", "R-res"
+        "{:>4} {:>4} {:>2} {:>6} {:>7} {:>8} {:>7}",
+        "n", "t", "R", "layers", "cliques", "resolved", "R-res"
     );
     for &(n, t) in &[
         (8, 4),
         (8, 6),
         (10, 9),
+        (15, 11),
         (16, 8),
         (16, 12),
         (20, 18),
         (32, 24),
+        (36, 21),
         (64, 48),
     ] {
         for seed in 0..3 {
@@ -44,6 +47,7 @@ fn chain_of_cliques() {
                 unreachable!()
             };
             let k = cliques.len();
+            let params = scenario.kr.params;
             let s = scenario.run(seed);
             assert_eq!(s.exposed, 1, "the hidden node, and only it, is exposed");
             assert!(s.resolved_round <= s.rounds);
@@ -52,12 +56,31 @@ fn chain_of_cliques() {
                 k as u32 + 1,
                 "n = {n}, t = {t}: one clique cut per round after the first"
             );
+            // The layer count is the smallest round count the diameter
+            // allows; the chain never needs its last round unless n - t = 1,
+            // where the chain is a path and uses every one of its n rounds.
+            let slack = u32::from(n - t > 1);
+            assert!(
+                s.resolved_round + slack <= params.layer_bound(),
+                "n = {n}, t = {t}: resolved at {} with the layer bound {}",
+                s.resolved_round,
+                params.layer_bound()
+            );
             if seed == 0 {
+                let rounds = params.layer_bound();
+                let short = Scenario::chain(n, t, seed).with_rounds(rounds).run(seed);
+                assert_eq!(short.exposed, 1, "n = {n}, t = {t}, {rounds} rounds");
+                assert_eq!(
+                    short.resolved_round,
+                    k as u32 + 1,
+                    "n = {n}, t = {t}, {rounds} rounds"
+                );
                 println!(
-                    "{:>4} {:>4} {:>2} {:>7} {:>8} {:>7}",
+                    "{:>4} {:>4} {:>2} {:>6} {:>7} {:>8} {:>7}",
                     n,
                     t,
                     s.rounds,
+                    params.layer_bound(),
                     k,
                     s.resolved_round,
                     s.rounds - s.resolved_round

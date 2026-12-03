@@ -70,9 +70,16 @@ MULTISIG_BYTES = 96  # a BLS multi-signature, the kappa of a polarizer
 ACCEPTED = ("accepted", "decided")
 
 
-def loe_rounds(n, t):
-    """R = ceil(2n / (n - t)) + 1."""
-    return -(-2 * n // (n - t)) + 1
+def loe_rounds(n, t, mode="paper"):
+    """The rounds of a LearnOrExpose instance: the paper's R = ceil(2n / (n - t)) + 1,
+    or the two shorter counts `--loe-rounds` offers (diameter, layers)."""
+    d = -(-2 * n // (n - t))
+    if mode == "diameter":
+        return d
+    if mode == "layers":
+        h = n - t
+        return min(max(2 * (n // h), 2 * ((n - 1) // h) + 1), n)
+    return d + 1
 
 
 class Leaders:
@@ -138,7 +145,7 @@ def check_run(run):
     meta, n, t = run["meta"], run["n"], run["t"]
     nodes = run["nodes"]
     skew = SKEW.get(meta.get("broadcast", "dolev-strong"), 0)
-    R = loe_rounds(n, t)
+    R = loe_rounds(n, t, meta.get("loe_rounds", "paper"))
     c = meta.get("view_spacing")
     c = R if c is None else c
     ic = meta["protocol"] == "ic"
@@ -246,7 +253,7 @@ def summarize(cell, runs, results, views):
     """One cell's row: pass counts, the election, the latency and the bytes."""
     exp, n, t = cell
     meta = runs[0]["meta"]
-    R = loe_rounds(n, t)
+    R = loe_rounds(n, t, meta.get("loe_rounds", "paper"))
     eps = (n - t) / n
     row = {"experiment": exp, "n": n, "t": t, "runs": len(runs), "protocol": meta["protocol"],
            "broadcast": meta.get("broadcast", "dolev-strong"), "R": R}

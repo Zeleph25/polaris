@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
-use polaris_core::NodeId;
+use polaris_core::{NodeId, Params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -29,6 +29,31 @@ pub enum BroadcastKind {
     DolevStrong,
     /// Wan-Xiao-Shi-Devadas: expected constant epochs over a trust graph.
     Wxsd,
+}
+
+/// How many rounds each LearnOrExpose instance runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum LoeRounds {
+    /// The paper's `R = ceil(2n/(n-t)) + 1`.
+    #[default]
+    Paper,
+    /// `ceil(2n/(n-t))`, the diameter bound of Claim 2 without the extra
+    /// round.
+    Diameter,
+    /// `Params::layer_bound`, the round count the layer-counting diameter
+    /// bound allows.
+    Layers,
+}
+
+impl LoeRounds {
+    pub fn rounds(self, params: Params) -> u32 {
+        match self {
+            Self::Paper => params.loe_rounds(),
+            Self::Diameter => params.diameter_bound(),
+            Self::Layers => params.layer_bound(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,6 +101,9 @@ pub struct NodeConfig {
     /// `ic`: send each disclosure once per run instead of once per view.
     #[serde(default)]
     pub share_disclosures: bool,
+    /// Rounds of each LearnOrExpose instance for `ic`.
+    #[serde(default)]
+    pub loe_rounds: LoeRounds,
     /// Rounds between view starts for `ic`; the default is R.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_spacing: Option<u32>,

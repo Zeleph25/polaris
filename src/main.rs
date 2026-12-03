@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use polaris::config::{BroadcastKind, NodeConfig, Protocol, unix_ms_from_now};
+use polaris::config::{BroadcastKind, LoeRounds, NodeConfig, Protocol, unix_ms_from_now};
 use polaris::local::{
     EchoMachines, IcMachines, IcWxsdMachines, LocalSpec, Machines, ParallelDsMachines,
     ParallelWxsdMachines, compare_with_simulator, run_local,
@@ -84,6 +84,9 @@ enum Cmd {
         /// The broadcast of each view (`ic` only).
         #[arg(long, value_enum, default_value_t = BroadcastKind::DolevStrong)]
         broadcast: BroadcastKind,
+        /// Rounds of each LearnOrExpose instance (`ic` only).
+        #[arg(long, value_enum, default_value_t = LoeRounds::Paper)]
+        loe_rounds: LoeRounds,
         /// Rounds between view starts (`ic` only); the default is R.
         #[arg(long)]
         view_spacing: Option<u32>,
@@ -126,6 +129,8 @@ enum Cmd {
         protocol: Protocol,
         #[arg(long, value_enum, default_value_t = BroadcastKind::DolevStrong)]
         broadcast: BroadcastKind,
+        #[arg(long, value_enum, default_value_t = LoeRounds::Paper)]
+        loe_rounds: LoeRounds,
         #[arg(long)]
         view_spacing: Option<u32>,
         #[arg(long, default_value_t = 1)]
@@ -170,6 +175,8 @@ enum Cmd {
         protocol: Protocol,
         #[arg(long, value_enum, default_value_t = BroadcastKind::DolevStrong)]
         broadcast: BroadcastKind,
+        #[arg(long, value_enum, default_value_t = LoeRounds::Paper)]
+        loe_rounds: LoeRounds,
         #[arg(long)]
         view_spacing: Option<u32>,
         #[arg(long, default_value_t = 200)]
@@ -294,6 +301,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             max_rounds,
             protocol,
             broadcast,
+            loe_rounds,
             view_spacing,
             input_bytes,
             aggregate_votes,
@@ -333,6 +341,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                     share_accusations,
                     share_disclosures,
                     input_bytes,
+                    loe_rounds,
                     view_spacing,
                     max_views: None,
                     worker_threads,
@@ -384,6 +393,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             tracing::info!(node = cfg.id, "connected; waiting for round 0");
             let config = ic_config(
                 kr.params,
+                cfg.loe_rounds,
                 cfg.view_spacing,
                 cfg.max_views,
                 cfg.share_accusations,
@@ -410,6 +420,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             adversary,
             protocol,
             broadcast,
+            loe_rounds,
             view_spacing,
             seed,
             max_rounds,
@@ -436,6 +447,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             };
             let config = ic_config(
                 Params::new(n, t)?,
+                loe_rounds,
                 view_spacing,
                 None,
                 share_accusations,
@@ -453,6 +465,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             seed,
             protocol,
             broadcast,
+            loe_rounds,
             view_spacing,
             max_rounds,
             input_bytes,
@@ -472,6 +485,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             };
             let config = ic_config(
                 Params::new(n, t)?,
+                loe_rounds,
                 view_spacing,
                 None,
                 share_accusations,
@@ -509,12 +523,13 @@ fn wxsd_config(aggregate_votes: bool) -> WxsdConfig {
 
 fn ic_config(
     params: Params,
+    loe_rounds: LoeRounds,
     view_spacing: Option<u32>,
     max_views: Option<u32>,
     share_accusations: bool,
     share_disclosures: bool,
 ) -> CompilerConfig {
-    let mut config = CompilerConfig::for_params(params);
+    let mut config = CompilerConfig::for_params(params).with_loe_rounds(loe_rounds.rounds(params));
     if share_accusations {
         config = config.sharing_accusations();
     }

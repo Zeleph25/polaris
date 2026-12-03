@@ -1,7 +1,9 @@
 //! Algorithm 2: `LearnOrExpose` for a dishonest majority.
 //!
 //! Every node starts from the candidate entries the compiler collected in
-//! round 0 and runs exactly `R = ceil(2n/(n-t)) + 1` rounds. In each round it
+//! round 0 and runs exactly `R` rounds, `ceil(2n/(n-t)) + 1` unless
+//! `with_rounds` says otherwise (`Params::layer_bound` is the smallest count
+//! the pruned graph's diameter allows). In each round it
 //! adds and forwards new valid accusations, learns and forwards disclosures
 //! of still-unresolved parties, rebuilds `G = MakeGraph(Acc)`, exposes every
 //! unresolved party it is disconnected from, and accuses the frontier: its
@@ -106,6 +108,13 @@ impl LearnOrExpose {
             early_return: false,
             stats: LoeStats::default(),
         }
+    }
+
+    /// Runs `rounds` rounds instead of `R`. Progress needs more rounds than
+    /// the diameter of the pruned graph, so at least `Params::layer_bound`.
+    pub fn with_rounds(mut self, rounds: u32) -> Self {
+        self.rounds = rounds;
+        self
     }
 
     /// Returns early as a non-leader, as Algorithm 2 is printed.
@@ -282,7 +291,8 @@ impl RoundMachine for LearnOrExpose {
         // The distance-growth invariant of the proof of Progress: a party still
         // unresolved in round r is at distance at least r, because this node
         // accused everything within r - 1 of it in the rounds before. With a
-        // diameter of at most R - 1, round R leaves nothing unresolved. The
+        // diameter below the round count, the last round leaves nothing
+        // unresolved. The
         // node itself is unresolved only inside a test adversary that starts
         // its honest copy without its own entry.
         debug_assert!(

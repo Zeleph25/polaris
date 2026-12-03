@@ -65,6 +65,23 @@ impl Params {
     pub fn loe_rounds(&self) -> u32 {
         self.diameter_bound() + 1
     }
+
+    /// k = max(2 floor(n/h), 2 floor((n-1)/h) + 1) with h = n - t: every
+    /// component of a pruned accusation graph has diameter at most k - 1,
+    /// one less than `diameter_bound`, by counting the distance layers from
+    /// any node. The common closed neighbors of an edge between two
+    /// consecutive layers lie in those two layers, so every two consecutive
+    /// layers hold at least h nodes together, and k layers need at least
+    /// (k/2) h nodes (k even) or ((k-1)/2) h + 1 (k odd); n layers is the
+    /// most any graph has. Running LearnOrExpose for k rounds therefore
+    /// suffices by the same argument as for R; `--loe-rounds layers` does so.
+    pub fn layer_bound(&self) -> u32 {
+        let h = self.n - self.t;
+        let k = (2 * (self.n / h))
+            .max(2 * ((self.n - 1) / h) + 1)
+            .min(self.n);
+        u32::try_from(k).expect("n fits a NodeId")
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +94,32 @@ mod tests {
         assert_eq!(Params::new(16, 8).unwrap().loe_rounds(), 5);
         assert_eq!(Params::new(16, 12).unwrap().loe_rounds(), 9);
         assert_eq!(Params::new(20, 18).unwrap().loe_rounds(), 21);
+    }
+
+    #[test]
+    fn layer_bound_is_below_the_diameter_bound() {
+        for (n, t, k) in [
+            (16, 8, 4),
+            (16, 12, 8),
+            (15, 11, 7),
+            (36, 21, 5),
+            (36, 22, 5),
+            (40, 37, 27),
+            (20, 18, 20),
+            (10, 9, 10),
+            (64, 48, 8),
+            (128, 96, 8),
+        ] {
+            let p = Params::new(n, t).unwrap();
+            assert_eq!(p.layer_bound(), k, "n = {n}, t = {t}");
+            assert!(p.layer_bound() <= p.diameter_bound(), "n = {n}, t = {t}");
+        }
+        for n in 2..=80 {
+            for t in 0..n {
+                let p = Params::new(n, t).unwrap();
+                assert!(p.layer_bound() <= p.diameter_bound(), "n = {n}, t = {t}");
+            }
+        }
     }
 
     #[test]

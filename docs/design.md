@@ -826,6 +826,12 @@ that record it.
   seeds the distributions need. In debug builds LearnOrExpose asserts the
   distance-growth invariant of the proof of its Progress: a party still
   unresolved in round `r` is at distance at least `r`.
+- The round count of LearnOrExpose is a switch (`--loe-rounds`,
+  `CompilerConfig::with_loe_rounds`, `LearnOrExpose::with_rounds`): the
+  paper's `R` by default, or the two shorter counts the diameter of the
+  pruned graph allows (`Params::diameter_bound`, `Params::layer_bound`),
+  so that `eval/rounds.toml` can run the campaign with them. The view
+  spacing defaults to the chosen count.
 - Attacks on the proofs (README, "Attacking the proofs"): against Lemma
   6.1, a chain of cliques that exposes its hidden node at round `R - 2`,
   a Byzantine leader's edits of a valid output, and the printed rule of

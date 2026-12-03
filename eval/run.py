@@ -63,6 +63,8 @@ def sim_command(binary, exp, n, t, rep, d, defaults):
         "--input-bytes", str(exp.get("input_bytes", 0)),
         "--out", str(d / "runs"),
     ]
+    if "loe_rounds" in exp:
+        cmd += ["--loe-rounds", exp["loe_rounds"]]
     if "view_spacing" in exp:
         cmd += ["--view-spacing", str(exp["view_spacing"])]
     if exp.get("aggregate_votes"):
@@ -127,6 +129,8 @@ def run_net(binary, exp, n, t, rep, d, defaults, port, hosts, tools, workers):
         "--seed", str(rep + 1),
         "--input-bytes", str(exp.get("input_bytes", 0)),
     ]
+    if "loe_rounds" in exp:
+        gen += ["--loe-rounds", exp["loe_rounds"]]
     if "view_spacing" in exp:
         gen += ["--view-spacing", str(exp["view_spacing"])]
     if exp.get("aggregate_votes"):
