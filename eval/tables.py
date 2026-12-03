@@ -9,6 +9,7 @@ dissemination table, and the view-spacing tables.
 """
 
 import csv
+import os
 import math
 import re
 import sys
@@ -112,3 +113,23 @@ for key in sorted(sp, key=lambda k: (k[0] != "chaos", k[1], k[2])):
         return mean([float(r["bytes"]) for r in by[c]]) / 1e6
     print(f"| {'WXSD' if attack == 'chaos' else 'mixed'} | {n} | {t} | {len(by[1])} | {R} | {mean([float(r['decision']) for r in by[1]]):.1f} | "
           f"{ratio(8):.2f} | {ratio(32):.2f} | {ratio(0):.2f} | {mb(1):,.0f} | {mb(8):,.0f} | {mb(32):,.0f} | {mb(0):,.0f} |")
+
+# 5. The shorter LearnOrExpose round counts (eval/rounds.toml) against the paper's R:
+# decision rounds of the compiler cells, and the latency-bound checks of the three attacks.
+rounds_claims = read(f"{ROOT}/rounds/claims.csv") if os.path.exists(f"{ROOT}/rounds/claims.csv") else []
+if rounds_claims:
+    print("\n## Shorter round counts\n")
+    print("| attack | n | t | R (paper) | decision round (seeds) | R (diameter) | decision round | R (layers) | decision round | split, crafting, boundary under layers: latency checks |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    paper = {(r["experiment"], int(r["n"]), int(r["t"])): r for r in read(f"{ROOT}/claims/claims.csv")}
+    cells = {(r["experiment"], int(r["n"]), int(r["t"])): r for r in rounds_claims}
+    for attack in ("chaos", "mixed"):
+        for (exp, n, t), p in sorted(paper.items(), key=lambda kv: (kv[0][1], kv[0][2])):
+            if exp != f"{attack}-ic" or (f"{attack}-ic-layers", n, t) not in cells:
+                continue
+            d = cells[(f"{attack}-ic-diameter", n, t)]
+            l = cells[(f"{attack}-ic-layers", n, t)]
+            checks = ", ".join(f"{cells[(f'{a}-ic-layers', n, t)]['latency_pass']}/{cells[(f'{a}-ic-layers', n, t)]['latency_total']}"
+                               for a in ("split", "crafting", "boundary"))
+            print(f"| {'WXSD' if attack == 'chaos' else 'mixed'} | {n} | {t} | {p['R']} | {float(p['decision_mean']):.1f} ({p['runs']}) | "
+                  f"{d['R']} | {float(d['decision_mean']):.1f} ({d['runs']}) | {l['R']} | {float(l['decision_mean']):.1f} ({l['runs']}) | {checks} |")
