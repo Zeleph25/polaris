@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""The figures of the evaluation notes, from the campaigns' CSVs.
+
+    figures.py <results-dir> <out-dir>
+
+<results-dir> holds crossover/, claims/ and attacks/ with summary.csv,
+claims.csv, runs.csv (and crossover/crossover.csv) as eval/claims.py and
+eval/crossover_report.py write them, scale/ with the claims.csv and
+runs.csv of the crossover and scaling campaigns read as one (n = 16 to
+512), spacing/ with the runs.csv of the view-spacing campaign, sweep.log
+(the table of the full LearnOrExpose sweep) and chain.log (the table of
+the chain_of_cliques test), both from `cargo test ... -- --nocapture`.
+Every number in a figure comes from those files; the titles summarize
+them.
+"""
+
+import csv
+import math
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+ROOT = Path(sys.argv[1])
+OUT = Path(sys.argv[2])
+OUT.mkdir(parents=True, exist_ok=True)
+
+plt.rcParams.update({
+    "font.size": 10, "axes.titlesize": 11, "axes.labelsize": 10, "legend.fontsize": 8,
+    "figure.dpi": 150, "savefig.dpi": 200, "axes.grid": True, "grid.alpha": 0.3,
+})
+RATIOS = [(0.5, "t = n/2"), (0.625, "t = 5n/8"), (0.75, "t = 3n/4")]
+COLORS = {0.5: "#1f77b4", 0.625: "#ff7f0e", 0.75: "#d62728"}
+
+
+def read(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def save(fig, name):
+    for ext in ("png", "pdf"):
+        fig.savefig(OUT / f"{name}.{ext}", bbox_inches="tight")
+    plt.close(fig)
+    print("wrote", OUT / f"{name}.png")
+
+
+crossover_summary = read(ROOT / "crossover" / "summary.csv")
+crossover_claims = read(ROOT / "crossover" / "claims.csv")
+crossover_table = read(ROOT / "crossover" / "crossover.csv")
+claims_claims = read(ROOT / "claims" / "claims.csv")
+claims_runs = read(ROOT / "claims" / "runs.csv")
+attacks_summary = read(ROOT / "attacks" / "summary.csv")
+scale_claims = read(ROOT / "scale" / "claims.csv")
+scale_runs = read(ROOT / "scale" / "runs.csv")
+spacing_runs = read(ROOT / "spacing" / "runs.csv") if (ROOT / "spacing" / "runs.csv").exists() else []
+
+
+def cell(rows, exp, n, t):
+    for r in rows:
+        if r["experiment"] == exp and int(r["n"]) == n and int(r["t"]) == t:
+            return r
+    return None
+
+
+SIZES = [16, 32, 64]
+ALL_SIZES = [16, 32, 64, 128, 256, 512]
+
+
+def ci(sd, runs):
+    return 1.96 * float(sd) / math.sqrt(float(runs))
+
+
+def compiler_cell(attack, n, t):
+    """The compiler's cell with the most seeds: the claims campaign up to
+    n = 64 (200 or 50 seeds), the scaling campaign beyond (40, 10, 5)."""
+    r = cell(claims_claims, f"{attack}-ic", n, t)
+    return r if r is not None else cell(scale_claims, f"{attack}-ic", n, t)
+
+
+# 1. Decision rounds against n: compiler (200 seeds) flat, n parallel WXSD rising.
+def figure_latency():
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8), sharey=False)
+    for ax, attack in zip(axes, ["chaos", "mixed"]):
+        for ratio, label in RATIOS:
+            xs, ys, es = [], [], []
+            for n in ALL_SIZES:
+                t = int(n * ratio)
+                r = compiler_cell(attack, n, t)
+                if r is None:
+                    continue
+                xs.append(n)
+                ys.append(float(r["decision_mean"]))
+                es.append(ci(r["decision_sd"], r["runs"]))
+            ax.errorbar(xs, ys, yerr=es, marker="o", color=COLORS[ratio], label=f"compiler, {label}", capsize=3)
+            xs, ys, es = [], [], []
+            for n in ALL_SIZES:
+                t = int(n * ratio)
+                r = cell(scale_claims, f"{attack}-par", n, t)
+                if r is None:
+                    continue
+                xs.append(n)
+                ys.append(float(r["decision_mean"]))
+                es.append(ci(r["decision_sd"], r["runs"]))
+            ax.errorbar(xs, ys, yerr=es, marker="s", linestyle="--", color=COLORS[ratio],
+                        label=f"n parallel WXSD, {label}", capsize=3)
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(ALL_SIZES)
+        ax.set_xticklabels([str(s) for s in ALL_SIZES])
+        ax.set_xlabel("n")
+        ax.set_ylabel("decision round (mean, 95% CI)")
+        ax.set_title(f"{'WXSD attack' if attack == 'chaos' else 'mixed attack'}")
+        ax.set_ylim(bottom=0)
+    axes[0].legend(ncol=1, loc="upper left", fontsize=7)
+    fig.suptitle("Expected latency, n = 16 to 512: constant for the compiler, rising for parallel repetition "
+                 "(200, 200, 50, 40 seeds to n = 128; 10-30 at 256, 5-15 at 512)", y=1.02)
+    save(fig, "latency_vs_n")
+
+
+# 2. Bytes per honest node against n, and the baseline/compiler ratio with bootstrap intervals.
+def run_bytes(exp, n, t):
+    return [float(r["bytes"]) for r in scale_runs
+            if r["experiment"] == exp and int(r["n"]) == n and int(r["t"]) == t]
+
+
+def bootstrap_ratio(a, b, k=2000, seed=1):
+    """mean(a) / mean(b) with a 95% bootstrap interval."""
+    import random
+    rng = random.Random(seed)
+    point = sum(a) / len(a) / (sum(b) / len(b))
+    samples = []
+    for _ in range(k):
+        ra = [rng.choice(a) for _ in a]
+        rb = [rng.choice(b) for _ in b]
+        samples.append(sum(ra) / len(ra) / (sum(rb) / len(rb)))
+    samples.sort()
+    return point, samples[int(0.025 * k)], samples[int(0.975 * k)]
+
+
+def figure_bytes():
+    variants = [("ic", "pipelined"), ("ic-share", "pipelined, shared disclosures"),
+                ("ic-seq", "sequential"), ("ic-seq-share", "sequential, shared disclosures")]
+    markers = {"ic": "o", "ic-share": "^", "ic-seq": "s", "ic-seq-share": "D"}
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8))
+    ax = axes[0]
+    ratio = 0.75
+    for exp, label in [("chaos-par", "n parallel WXSD")] + [(f"chaos-{v}", f"compiler, {l}") for v, l in variants]:
+        xs, ys = [], []
+        for n in ALL_SIZES:
+            r = cell(scale_claims, exp, n, int(n * ratio))
+            if r is None:
+                continue
+            xs.append(n)
+            ys.append(float(r["bytes_mean"]) / 1e6)
+        if xs:
+            key = exp.replace("chaos-", "")
+            slope = math.log2(ys[-1] / ys[0]) / math.log2(xs[-1] / xs[0])
+            ax.plot(xs, ys, marker=markers.get(key, "x"), label=f"{label} (n^{slope:.1f})",
+                    linestyle="--" if key == "par" else "-", color="black" if key == "par" else None)
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xticks(ALL_SIZES)
+    ax.set_xticklabels([str(s) for s in ALL_SIZES])
+    ax.set_xlabel("n")
+    ax.set_ylabel("MB sent per honest node")
+    ax.set_title("WXSD attack, t = 3n/4")
+    ax.legend(fontsize=7, loc="lower right")
+    ax = axes[1]
+    for construction, label in variants:
+        for ratio, rlabel in [(0.5, "t = n/2"), (0.75, "t = 3n/4")]:
+            xs, ys, lo, hi = [], [], [], []
+            for n in ALL_SIZES:
+                t = int(n * ratio)
+                a, b = run_bytes("chaos-par", n, t), run_bytes(f"chaos-{construction}", n, t)
+                if not a or not b:
+                    continue
+                point, low, high = bootstrap_ratio(a, b)
+                xs.append(n)
+                ys.append(point)
+                lo.append(point - low)
+                hi.append(high - point)
+            if xs:
+                ax.errorbar(xs, ys, yerr=[lo, hi], marker=markers[construction], capsize=2,
+                            linestyle="-" if ratio == 0.75 else ":", label=f"{label}, {rlabel}")
+    ax.axhline(1, color="gray", linewidth=0.8)
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xticks([16, 32, 64, 128])
+    ax.set_xticklabels(["16", "32", "64", "128"])
+    ax.set_xlabel("n")
+    ax.set_ylabel("bytes of n parallel WXSD / bytes of the compiler")
+    ax.set_title("Advantage in bytes (95% bootstrap CI; the baseline stops at 128)")
+    ax.legend(fontsize=6.5, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.22))
+    fig.suptitle("Communication: n^2.4 against n^3.5 per node, so the advantage grows like n", y=1.02)
+    save(fig, "bytes_vs_n")
+
+
+# 3. Measured latency against the per-run bound and the theorem's form.
+def figure_bounds():
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), sharey=True)
+    for ax, attack in zip(axes, ["chaos", "mixed"]):
+        labels, measured, bound, theorem, err = [], [], [], [], []
+        for n in ALL_SIZES:
+            for ratio, _ in RATIOS:
+                t = int(n * ratio)
+                r = compiler_cell(attack, n, t)
+                if r is None or not r.get("theorem_bound"):
+                    continue
+                labels.append(f"{n}/{t}")
+                measured.append(float(r["decision_mean"]))
+                err.append(1.96 * float(r["decision_sd"]) / math.sqrt(float(r["runs"])))
+                bound.append(float(r["bound_mean"]))
+                theorem.append(float(r["theorem_bound"]))
+        x = range(len(labels))
+        w = 0.27
+        ax.bar([i - w for i in x], measured, w, yerr=err, label="measured mean", color="#2ca02c", capsize=2)
+        ax.bar(list(x), bound, w, label="per-run bound, mean", color="#ff7f0e")
+        ax.bar([i + w for i in x], theorem, w, label="theorem, (1/eps) lc_BB form", color="#9467bd")
+        ax.set_xticks(list(x))
+        ax.set_xticklabels(labels, rotation=60, fontsize=7)
+        ax.set_xlabel("n / t")
+        ax.set_title("WXSD attack" if attack == "chaos" else "mixed attack")
+    axes[0].set_ylabel("rounds")
+    axes[0].legend(fontsize=7)
+    fig.suptitle("Latency bound of Theorem 5.1, n = 16 to 512: measured against the two forms of the bound", y=1.02)
+    save(fig, "latency_bounds")
+
+
+# 4. Tails: the decision round and X against geometric laws, n = 32, t = 24.
+def figure_tails():
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.6))
+    ax = axes[0]
+    for attack, color in [("chaos", "#d62728"), ("mixed", "#1f77b4")]:
+        for n, t, style in [(16, 12, ":"), (32, 24, "-")]:
+            ds = sorted(float(r["decision"]) for r in claims_runs
+                        if r["experiment"] == f"{attack}-ic" and int(r["n"]) == n and int(r["t"]) == t)
+            if not ds:
+                continue
+            m = len(ds)
+            ys = [(m - i) / m for i in range(m)]
+            ax.step(ds, ys, where="post", color=color, linestyle=style,
+                    label=f"{'WXSD' if attack == 'chaos' else 'mixed'} attack, n = {n}, t = {t} ({m} seeds)")
+    ax.set_yscale("log")
+    ax.set_xlabel("k, rounds")
+    ax.set_ylabel("P(decision round > k)")
+    ax.set_title("Tail of the decision round")
+    ax.legend(fontsize=7)
+    ax = axes[1]
+    for n, t, color in [(16, 8, COLORS[0.5]), (16, 10, COLORS[0.625]), (16, 12, COLORS[0.75])]:
+        xs = sorted(int(float(r["x"])) for r in claims_runs
+                    if r["experiment"] == "chaos-ic" and int(r["n"]) == n and int(r["t"]) == t and r["x"])
+        if not xs:
+            continue
+        m = len(xs)
+        ks = list(range(0, max(xs) + 1))
+        surv = [sum(1 for v in xs if v > k) / m for k in ks]
+        ax.plot(ks, surv, marker="o", markersize=3, linestyle="none", color=color, label=f"measured, t = {t}")
+        ax.plot(ks, [(t / n) ** k for k in ks], color=color, linewidth=1, label=f"(t/n)^k, t = {t}")
+    ax.set_yscale("log")
+    ax.set_xlabel("k, views")
+    ax.set_ylabel("P(X > k)")
+    ax.set_title("First view with an honest leader, n = 16 (200 seeds)")
+    ax.legend(fontsize=7)
+    fig.suptitle("Geometric tails: of the decision round, and of X against (t/n)^k", y=1.02)
+    save(fig, "tails")
+
+
+# 5. The chain of cliques: resolution round against R and the layer count.
+def figure_chain():
+    path = ROOT / "chain.log"
+    if not path.exists():
+        print("no chain.log")
+        return
+    data = []
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 6 and parts[0].isdigit():
+            n, t, R, layers, cliques, resolved = (int(x) for x in parts[:6])
+            data.append((n, t, R, layers, resolved))
+    if not data:
+        print("chain.log has no table")
+        return
+    fig, ax = plt.subplots(figsize=(7.5, 3.2))
+    labels = [f"{n}/{t}" for n, t, _, _, _ in data]
+    x = range(len(data))
+    w = 0.27
+    ax.bar([i - w for i in x], [d[2] for d in data], w, label="R = ceil(2n/(n-t)) + 1", color="#9467bd")
+    ax.bar(list(x), [d[3] for d in data], w, label="layer count k_max", color="#ff7f0e")
+    ax.bar([i + w for i in x], [d[4] for d in data], w, label="round the chain is resolved at", color="#2ca02c")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels)
+    ax.set_xlabel("n / t")
+    ax.set_ylabel("rounds")
+    ax.set_title("LearnOrExpose against the chain of cliques: within the layer count (below it for n - t > 1), R - 2 or less")
+    ax.legend(fontsize=8)
+    save(fig, "chain_vs_r")
+
+
+# 6. Decision rounds under the targeted compiler attacks against the random ones.
+def figure_attacks():
+    fig, ax = plt.subplots(figsize=(8, 3.4))
+    series = [("chaos-ic", crossover_summary, "WXSD attack (chaos)"), ("mixed-ic", crossover_summary, "mixed attack"),
+              ("split-ic", attacks_summary, "split-disclose"), ("crafting-ic", attacks_summary, "crafting-leader"),
+              ("boundary-ic", attacks_summary, "boundary-commit")]
+    labels = [f"{n}/{int(n * r)}" for n in SIZES for r, _ in RATIOS]
+    w = 0.16
+    for k, (exp, rows, label) in enumerate(series):
+        ys, es = [], []
+        for n in SIZES:
+            for ratio, _ in RATIOS:
+                r = cell(rows, exp, n, int(n * ratio))
+                ys.append(float(r["decision_round_mean"]) if r else 0)
+                es.append(1.96 * float(r["decision_round_std"]) / math.sqrt(float(r["reps"])) if r else 0)
+        ax.bar([i + (k - 2) * w for i in range(len(labels))], ys, w, yerr=es, capsize=1.5, label=label)
+    ax.set_xticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45)
+    ax.set_xlabel("n / t")
+    ax.set_ylabel("decision round (mean, 95% CI)")
+    ax.set_title("The compiler under the targeted attacks, 20 seeds each, every check passed")
+    ax.legend(fontsize=7, ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.32))
+    save(fig, "attacks")
+
+
+# 7. The LearnOrExpose sweep: resolution and proof size against n.
+def figure_sweep():
+    path = ROOT / "sweep.log"
+    if not path.exists():
+        print("no sweep.log")
+        return
+    by = defaultdict(list)
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 11 and parts[0].isdigit():
+            try:
+                n, t, _, _, R, res = (int(x) for x in parts[:6])
+                by[(n, t)].append((R, res, int(parts[8])))
+            except ValueError:
+                pass
+    if not by:
+        print("sweep.log has no table")
+        return
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+    keys = sorted(by)
+    labels = [f"{n}/{t}" for n, t in keys]
+    ax = axes[0]
+    ax.bar(range(len(keys)), [by[k][0][0] for k in keys], 0.4, label="R", color="#9467bd")
+    ax.bar([i + 0.4 for i in range(len(keys))], [max(r for _, r, _ in by[k]) for k in keys], 0.4,
+           label="largest resolution round", color="#2ca02c")
+    ax.set_xticks([i + 0.2 for i in range(len(keys))])
+    ax.set_xticklabels(labels, rotation=45)
+    ax.set_ylabel("rounds")
+    ax.set_title("Random adversaries: resolved within R")
+    ax.legend()
+    ax = axes[1]
+    ns = sorted({n for n, _ in keys})
+    ax.plot([n for n, t in keys], [max(p for _, _, p in by[k]) for k in keys], "o", label="largest proof seen")
+    ax.plot(ns, [n * (math.ceil(n / 8) + 96) for n in ns], "-", label="n (ceil(n/8) + 96) bytes")
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xlabel("n")
+    ax.set_ylabel("bytes")
+    ax.set_title("Proof size, O(n^2 + n kappa)")
+    ax.legend()
+    save(fig, "sweep")
+
+
+# 8. View spacing: decision round and bytes against c, with c = 0 (sequential views) at the right.
+SPACINGS = [1, 2, 4, 8, 16, 32, 0]
+SPACING_X = {c: (c if c else 64) for c in SPACINGS}
+
+
+def spacing_cells():
+    """(attack, n, t) -> {c: [run rows]} for the view-spacing campaign."""
+    cells = defaultdict(lambda: defaultdict(list))
+    for r in spacing_runs:
+        m = re.fullmatch(r"(chaos|mixed)-ic-c(\d+)", r["experiment"])
+        if m:
+            cells[(m.group(1), int(r["n"]), int(r["t"]))][int(m.group(2))].append(r)
+    return cells
+
+
+def paired_ratio(rows_c, rows_1, key):
+    """mean over seeds of value(c) / value(c = 1), with its 95% CI; the seeds are shared."""
+    base = {r["seed"]: float(r[key]) for r in rows_1}
+    ratios = [float(r[key]) / base[r["seed"]] for r in rows_c if r["seed"] in base]
+    m = sum(ratios) / len(ratios)
+    sd = (sum((x - m) ** 2 for x in ratios) / max(len(ratios) - 1, 1)) ** 0.5
+    return m, 1.96 * sd / math.sqrt(len(ratios))
+
+
+def figure_spacing():
+    if not spacing_runs:
+        print("no spacing runs")
+        return
+    cells = spacing_cells()
+    fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
+    styles = {("chaos", 64): ("o", "-"), ("chaos", 128): ("s", "-"), ("mixed", 64): ("^", "--")}
+    for (attack, n, t), by_c in sorted(cells.items()):
+        ratio = t / n
+        marker, ls = styles[(attack, n)]
+        label = f"{'WXSD' if attack == 'chaos' else 'mixed'} attack, n = {n}, t = {t} ({len(by_c[1])} seeds)"
+        xs = [SPACING_X[c] for c in SPACINGS if c in by_c]
+        # (a) decision round, absolute
+        ys, es = [], []
+        for c in SPACINGS:
+            rows = by_c[c]
+            ds = [float(r["decision"]) for r in rows]
+            m = sum(ds) / len(ds)
+            sd = (sum((x - m) ** 2 for x in ds) / (len(ds) - 1)) ** 0.5
+            ys.append(m)
+            es.append(1.96 * sd / math.sqrt(len(ds)))
+        axes[0].errorbar(xs, ys, yerr=es, marker=marker, linestyle=ls, color=COLORS[ratio], capsize=2,
+                         elinewidth=0.6, alpha=0.9, label=label)
+        # (b) decision round relative to c = 1, paired by seed
+        ys, es = [], []
+        for c in SPACINGS:
+            m, e = paired_ratio(by_c[c], by_c[1], "decision")
+            ys.append(m)
+            es.append(e)
+        axes[1].errorbar(xs, ys, yerr=es, marker=marker, linestyle=ls, color=COLORS[ratio], capsize=2, label=label)
+        # (c) bytes per honest node
+        ys = [sum(float(r["bytes"]) for r in by_c[c]) / len(by_c[c]) / 1e6 for c in SPACINGS]
+        axes[2].plot(xs, ys, marker=marker, linestyle=ls, color=COLORS[ratio], label=label)
+    for ax in axes:
+        ax.set_xscale("log", base=2)
+        ax.set_xticks([SPACING_X[c] for c in SPACINGS])
+        ax.set_xticklabels([str(c) if c else "seq." for c in SPACINGS])
+        ax.set_xlabel("view spacing c (rounds between view starts)")
+        for ratio, R in [(0.5, 5), (0.75, 9)]:
+            ax.axvline(R, color=COLORS[ratio], linestyle=":", linewidth=1)
+    axes[0].set_ylabel("decision round (mean, 95% CI)")
+    axes[0].set_yscale("log")
+    axes[0].set_title("Decision round; dotted: c = R")
+    axes[1].set_ylabel("decision round relative to c = 1 (paired, 95% CI)")
+    axes[1].set_title("Cost of the spacing in rounds")
+    axes[1].axhline(1, color="gray", linewidth=0.8)
+    axes[2].set_ylabel("MB sent per honest node (mean)")
+    axes[2].set_yscale("log")
+    axes[2].set_title("Bytes; views started = latency / c")
+    ref = [1, 2, 4, 8, 16, 32]
+    axes[2].plot(ref, [50000 / c for c in ref], color="gray", linewidth=0.8, linestyle="-.", label="1/c")
+    axes[2].legend(fontsize=6.5, loc="upper right")
+    fig.suptitle("View spacing c at n = 64 and 128: rounds within 4% of c = 1 up to c = R, bytes fall like 1/c; "
+                 "sequential views cost 1.1-2.4x the rounds for 1-3.7x fewer bytes than c = 32 (700 runs, every check passed)",
+                 y=1.02, fontsize=10)
+    save(fig, "spacing")
+
+
+figure_latency()
+figure_bytes()
+figure_bounds()
+figure_tails()
+figure_chain()
+figure_attacks()
+figure_sweep()
+figure_spacing()

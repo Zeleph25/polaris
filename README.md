@@ -55,6 +55,8 @@ polaris/                   root package: the node binary
     crossover_report.py    the crossover ratios with bootstrap intervals, and the figure
     claims.py              checks the paper's claims against results directories
     compare_sims.py        checks that two binaries give the same simulator results
+    figures.py, tables.py  the figures and Markdown tables of the evaluation notes
+                           from the campaigns' results
     round_search.py        the shortest round length at which network runs keep up
     honest_majority.py     Apollo and Sync HotStuff on loopback, next to polaris
     check_hosts.py         checks the ssh hosts of an experiment file before a run
