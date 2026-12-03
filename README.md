@@ -47,7 +47,8 @@ polaris/                   root package: the node binary
                            seeds the paper's latency claims need, attacks.toml the attacks
                            on the compiler at the campaign's sizes, scale.toml the
                            compiler at n = 128, 256 and 512, spacing.toml the view
-                           spacing c from 1 to 32 and sequential
+                           spacing c from 1 to 32 and sequential, rounds.toml the
+                           compiler with the shorter LearnOrExpose round counts
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
@@ -675,7 +676,13 @@ predicts. `crates/polaris-proto/tests/attacks.rs` attacks Lemma 6.1:
   one less than Claim 2 (two consecutive layers hold at least `n - t`
   nodes), so the instance also works with that many rounds; the test runs
   the chain again with `--loe-rounds layers`, which must still expose the
-  hidden node.
+  hidden node, and `eval/rounds.toml` runs the campaign's compiler cells
+  and the three attacks below with both shorter counts:
+
+  ```
+  python3 eval/crossover.py eval/rounds.toml --out eval/results/rounds --jobs 48 --reserve-gb 32
+  python3 eval/claims.py eval/results/rounds
+  ```
 - A Byzantine leader's edits of a valid output: an exposed or altered
   honest entry is rejected by every honest verifier, an exposed Byzantine
   node that disclosed or a re-signed Byzantine value is accepted by every

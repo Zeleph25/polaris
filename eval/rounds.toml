@@ -1,0 +1,100 @@
+# The compiler with LearnOrExpose cut to the two shorter round counts of
+# `--loe-rounds` (README, "Attacking the proofs"): `diameter` is the
+# paper's R without its extra round, `layers` the count the layer-counting
+# diameter bound allows (R - 1, or R - 2 where n - t does not divide 2n,
+# as at t = 5n/8 here). The campaign's compiler cells under the WXSD and
+# the mixed attack, then the three attacks on the compiler, every
+# Byzantine node playing, at the campaign's sizes with 20 seeds.
+# eval/claims.py reads the results with the chosen R: every check must
+# pass, the per-run latency bound included.
+#
+#   python3 eval/crossover.py eval/rounds.toml --out eval/results/rounds --jobs 48 --reserve-gb 32
+#   python3 eval/claims.py eval/results/rounds
+
+[defaults]
+reps = 20
+max_rounds = 5000
+
+[[experiment]]
+name = "chaos-ic-diameter"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+loe_rounds = "diameter"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-layers"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+loe_rounds = "layers"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-diameter"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+loe_rounds = "diameter"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-layers"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+loe_rounds = "layers"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "split-ic-layers"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "split-disclose"
+loe_rounds = "layers"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "crafting-ic-layers"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "crafting-leader"
+loe_rounds = "layers"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "boundary-ic-layers"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "boundary-commit"
+loe_rounds = "layers"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
