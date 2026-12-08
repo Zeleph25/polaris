@@ -47,8 +47,9 @@ polaris/                   root package: the node binary
                            seeds the paper's latency claims need, attacks.toml the attacks
                            on the compiler at the campaign's sizes, scale.toml the
                            compiler at n = 128, 256 and 512, spacing.toml the view
-                           spacing c from 1 to 128 and sequential, rounds.toml the
-                           compiler with the shorter LearnOrExpose round counts
+                           spacing c from 1 to 128 and sequential, lin.toml the
+                           campaign's cells at two other input sizes, rounds.toml
+                           the compiler with the shorter LearnOrExpose round counts
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
@@ -727,21 +728,38 @@ python3 eval/crossover.py eval/attacks.toml --out eval/results/attacks --jobs 48
 python3 eval/claims.py eval/results/attacks
 ```
 
-### The view spacing
+### The view spacing and the input size
 
-The theorem leaves the spacing `c` between view starts free, and the
-matrices above fix it to `R`. It does not change what a run does, only
-what it costs. `eval/spacing.toml` runs the compiler with `c` from 1 to
-128 rounds and with sequential views, on the same seeds at every spacing.
-On a given seed the decided view and the rounds of every view's broadcast
-are the same at every `c`, so the decision round at any spacing follows
-from one run by the schedule of the views (the check of the previous
-section). What the spacings measure is the other side of the trade, the
-bytes of the views a node starts and discards:
+The theorem leaves two parameters free that the matrices above fix: the
+spacing `c` between view starts (`R` by default) and the size `L_in` of
+an input (1 KiB). Neither changes what a run does, only what it costs.
+
+`eval/spacing.toml` runs the compiler with `c` from 1 to 128 rounds and
+with sequential views, on the same seeds at every spacing. On a given
+seed the decided view and the rounds of every view's broadcast are the
+same at every `c`, so the decision round at any spacing follows from one
+run by the schedule of the views (the check of the previous section).
+What the spacings measure is the other side of the trade, the bytes of
+the views a node starts and discards:
 
 ```
 python3 eval/crossover.py eval/spacing.toml --out eval/results/spacing --jobs 24 --reserve-gb 64
 python3 eval/claims.py eval/results/spacing
+```
+
+`eval/lin.toml` reruns the cells of the crossover campaign and the
+`n = 128` cells of the scaling one on the same seeds with 32-byte inputs,
+and the crossover cells on five seeds with 64 KiB ones. On a given seed
+the honest nodes decide in the same rounds and send the same messages at
+every input size, and the bytes a node sends are a straight line in
+`L_in` whose slope is the number of copies of an input it sends. Two
+sizes per seed therefore give a cell's bytes at any size, for the
+compiler and for the baseline, and the third checks the line:
+
+```
+python3 eval/crossover.py eval/lin.toml --out eval/results/lin --tiers 1,3 --jobs 48 --reserve-gb 32
+python3 eval/crossover.py eval/lin.toml --out eval/results/lin --tiers 2 --jobs 12 --reserve-gb 64
+python3 eval/claims.py eval/results/lin
 ```
 
 ## Conventions

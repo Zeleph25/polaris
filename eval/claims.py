@@ -249,7 +249,7 @@ CHECKS = [
 ]
 
 
-RUN_FIELDS = ("experiment", "protocol", "n", "t", "seed", "decision", "latency", "u_star", "x",
+RUN_FIELDS = ("experiment", "protocol", "n", "t", "seed", "input_bytes", "decision", "latency", "u_star", "x",
               "views_started", "bound", "bb_max", "bb_views", "bytes", "failed")
 
 
@@ -261,6 +261,7 @@ def run_row(run, res, facts):
     return {
         "experiment": run["meta"]["experiment"], "protocol": run["meta"]["protocol"],
         "n": run["n"], "t": run["t"], "seed": run["seed"],
+        "input_bytes": run["meta"].get("input_bytes", 0),
         "decision": facts["decision"], "latency": facts["latency"],
         "u_star": facts.get("u_star"), "x": facts.get("x"),
         "views_started": facts.get("views_started"), "bound": facts.get("bound"),
