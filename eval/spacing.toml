@@ -1,11 +1,17 @@
 # The view spacing c, the compiler's one knob: views start every c rounds
 # (c = R by default, the LearnOrExpose round count; c = 0 runs them one
-# after another). Latency should not move much with c below R, since a
-# decision waits for the slowest of the views up to U*, while the bytes a
-# node sends grow with the views it starts and discards. The compiler at
-# n = 64 (20 seeds) and n = 128 (10 seeds), t = n/2 and 3n/4, under the WXSD
-# adversary, and under the mixed one at 64; c = R is the chaos-ic and
-# mixed-ic cell of eval/crossover.toml and eval/scale.toml. Run with
+# after another). The decision round follows from the schedule of the
+# views: it is the largest, over the views u up to U*, of
+# (u - 1) c + R + the rounds of view u's broadcast, and in these runs
+# neither U* nor those rounds change with c for a given seed, so one run
+# gives a seed's decision round at every c (eval/claims.py checks the
+# identity on every run). What the spacings measure is the other side of
+# the trade: the bytes a node sends grow with the views it starts and
+# discards. The compiler at n = 64 (t = n/2, 5n/8 and 3n/4, 20 seeds) and
+# n = 128 (t = n/2 and 3n/4, 10 seeds) under the WXSD adversary, and under
+# the mixed one at 64, with c from 1 to 128 and sequential; c = R is the
+# chaos-ic and mixed-ic cell of eval/crossover.toml and eval/scale.toml.
+# Run with
 #
 #   python3 eval/crossover.py eval/spacing.toml --out eval/results/spacing --jobs 24 --reserve-gb 64
 #   python3 eval/claims.py eval/results/spacing
@@ -29,7 +35,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 1
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c1"
@@ -55,7 +61,7 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 1
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c2"
@@ -68,7 +74,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 2
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c2"
@@ -94,7 +100,7 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 2
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c4"
@@ -107,7 +113,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 4
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c4"
@@ -133,7 +139,7 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 4
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c8"
@@ -146,7 +152,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 8
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c8"
@@ -172,7 +178,7 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 8
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c16"
@@ -185,7 +191,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 16
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c16"
@@ -211,7 +217,7 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 16
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c32"
@@ -224,7 +230,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 32
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c32"
@@ -250,7 +256,163 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 32
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c48"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 48
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c48"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 48
+reps = 10
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-c48"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+view_spacing = 48
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c64"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 64
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c64"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 64
+reps = 10
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-c64"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+view_spacing = 64
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c96"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 96
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c96"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 96
+reps = 10
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-c96"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+view_spacing = 96
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c128"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 128
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-c128"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+view_spacing = 128
+reps = 10
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-c128"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+view_spacing = 128
+reps = 20
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c0"
@@ -263,7 +425,7 @@ input_bytes = 1024
 adversary = "wxsd-chaos"
 view_spacing = 0
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]
 
 [[experiment]]
 name = "chaos-ic-c0"
@@ -289,4 +451,4 @@ input_bytes = 1024
 adversary = "mixed"
 view_spacing = 0
 reps = 20
-sizes = [[64, 32], [64, 48]]
+sizes = [[64, 32], [64, 40], [64, 48]]

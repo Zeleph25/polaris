@@ -47,7 +47,7 @@ polaris/                   root package: the node binary
                            seeds the paper's latency claims need, attacks.toml the attacks
                            on the compiler at the campaign's sizes, scale.toml the
                            compiler at n = 128, 256 and 512, spacing.toml the view
-                           spacing c from 1 to 32 and sequential, rounds.toml the
+                           spacing c from 1 to 128 and sequential, rounds.toml the
                            compiler with the shorter LearnOrExpose round counts
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
@@ -725,6 +725,23 @@ outcome of every crafted view along with the other claims:
 ```
 python3 eval/crossover.py eval/attacks.toml --out eval/results/attacks --jobs 48 --reserve-gb 32
 python3 eval/claims.py eval/results/attacks
+```
+
+### The view spacing
+
+The theorem leaves the spacing `c` between view starts free, and the
+matrices above fix it to `R`. It does not change what a run does, only
+what it costs. `eval/spacing.toml` runs the compiler with `c` from 1 to
+128 rounds and with sequential views, on the same seeds at every spacing.
+On a given seed the decided view and the rounds of every view's broadcast
+are the same at every `c`, so the decision round at any spacing follows
+from one run by the schedule of the views (the check of the previous
+section). What the spacings measure is the other side of the trade, the
+bytes of the views a node starts and discards:
+
+```
+python3 eval/crossover.py eval/spacing.toml --out eval/results/spacing --jobs 24 --reserve-gb 64
+python3 eval/claims.py eval/results/spacing
 ```
 
 ## Conventions
