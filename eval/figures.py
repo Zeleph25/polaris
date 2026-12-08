@@ -7,11 +7,12 @@
 claims.csv, runs.csv (and crossover/crossover.csv) as eval/claims.py and
 eval/crossover_report.py write them, scale/ with the claims.csv and
 runs.csv of the crossover and scaling campaigns read as one (n = 16 to
-512), spacing/ with the runs.csv of the view-spacing campaign, sweep.log
-(the table of the full LearnOrExpose sweep) and chain.log (the table of
-the chain_of_cliques test), both from `cargo test ... -- --nocapture`.
-Every number in a figure comes from those files; the titles summarize
-them.
+512), spacing/ and lin/ with the runs.csv of the view-spacing and
+input-size campaigns, sweep.log (the table of the full LearnOrExpose
+sweep) and chain.log (the table of the chain_of_cliques test), both from
+`cargo test ... -- --nocapture`. Every number in a figure comes from
+those files; the titles summarize them, and the numbers in the titles of
+the bytes, view-spacing and input-size figures are computed from them.
 """
 
 import csv
@@ -35,6 +36,27 @@ plt.rcParams.update({
 })
 RATIOS = [(0.5, "t = n/2"), (0.625, "t = 5n/8"), (0.75, "t = 3n/4")]
 COLORS = {0.5: "#1f77b4", 0.625: "#ff7f0e", 0.75: "#d62728"}
+INK = "#191919"
+# The constructions, the same in every figure: the hue says how the views
+# run, the marker's fill whether disclosures are shared; the baseline is
+# drawn in ink, dashed.
+VARIANTS = {
+    "ic": ("pipelined", "#257de0", "o", True),
+    "ic-share": ("pipelined, shared disclosures", "#257de0", "o", False),
+    "ic-seq": ("sequential", "#f47230", "s", True),
+    "ic-seq-share": ("sequential, shared disclosures", "#f47230", "s", False),
+    "par": ("n parallel WXSD", INK, "x", True),
+}
+
+
+def variant_style(variant):
+    """Line and marker arguments of a construction."""
+    _, color, marker, filled = VARIANTS[variant]
+    if variant == "par":
+        return dict(color=color, marker=marker, markersize=6, linestyle="--", linewidth=1.6)
+    return dict(color=color, marker=marker, markersize=7.5 if filled else 6.5, linewidth=1.8,
+                markerfacecolor=color if filled else "white",
+                markeredgecolor="white" if filled else color, markeredgewidth=1.2 if filled else 1.4)
 
 
 def read(path):
@@ -65,6 +87,7 @@ attacks_summary = read(ROOT / "attacks" / "summary.csv")
 scale_claims = read(ROOT / "scale" / "claims.csv")
 scale_runs = read(ROOT / "scale" / "runs.csv")
 spacing_runs = read(ROOT / "spacing" / "runs.csv") if (ROOT / "spacing" / "runs.csv").exists() else []
+lin_runs = read(ROOT / "lin" / "runs.csv") if (ROOT / "lin" / "runs.csv").exists() else []
 
 
 def cell(rows, exp, n, t):
@@ -149,35 +172,35 @@ def bootstrap_ratio(a, b, k=2000, seed=1):
 
 
 def figure_bytes():
-    variants = [("ic", "pipelined"), ("ic-share", "pipelined, shared disclosures"),
-                ("ic-seq", "sequential"), ("ic-seq-share", "sequential, shared disclosures")]
-    markers = {"ic": "o", "ic-share": "^", "ic-seq": "s", "ic-seq-share": "D"}
+    compiler = [v for v in VARIANTS if v != "par"]
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8))
     ax = axes[0]
     ratio = 0.75
-    for exp, label in [("chaos-par", "n parallel WXSD")] + [(f"chaos-{v}", f"compiler, {l}") for v, l in variants]:
+    slopes = {}
+    for variant in ["par"] + compiler:
+        label = VARIANTS[variant][0] if variant == "par" else f"compiler, {VARIANTS[variant][0]}"
         xs, ys = [], []
         for n in ALL_SIZES:
-            r = cell(scale_claims, exp, n, int(n * ratio))
+            r = cell(scale_claims, f"chaos-{variant}", n, int(n * ratio))
             if r is None:
                 continue
             xs.append(n)
             ys.append(float(r["bytes_mean"]) / 1e6)
         if xs:
-            key = exp.replace("chaos-", "")
             slope = math.log2(ys[-1] / ys[0]) / math.log2(xs[-1] / xs[0])
-            ax.plot(xs, ys, marker=markers.get(key, "x"), label=f"{label} (n^{slope:.1f})",
-                    linestyle="--" if key == "par" else "-", color="black" if key == "par" else None)
+            slopes[variant] = slope
+            ax.plot(xs, ys, label=f"{label} (n^{slope:.1f})", **variant_style(variant))
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
     ax.set_xticks(ALL_SIZES)
     ax.set_xticklabels([str(s) for s in ALL_SIZES])
     ax.set_xlabel("n")
     ax.set_ylabel("MB sent per honest node")
-    ax.set_title("WXSD attack, t = 3n/4")
-    ax.legend(fontsize=7, loc="lower right")
+    ax.set_title("WXSD attack, t = 3n/4", fontsize=9.5)
+    ax.legend(fontsize=6.5, loc="upper center", bbox_to_anchor=(0.5, -0.22))
     ax = axes[1]
-    for construction, label in variants:
+    for construction in compiler:
+        label = VARIANTS[construction][0]
         for ratio, rlabel in [(0.5, "t = n/2"), (0.75, "t = 3n/4")]:
             xs, ys, lo, hi = [], [], [], []
             for n in ALL_SIZES:
@@ -191,8 +214,9 @@ def figure_bytes():
                 lo.append(point - low)
                 hi.append(high - point)
             if xs:
-                ax.errorbar(xs, ys, yerr=[lo, hi], marker=markers[construction], capsize=2,
-                            linestyle="-" if ratio == 0.75 else ":", label=f"{label}, {rlabel}")
+                style = variant_style(construction)
+                style["linestyle"] = "-" if ratio == 0.75 else ":"
+                ax.errorbar(xs, ys, yerr=[lo, hi], capsize=2, label=f"{label}, {rlabel}", **style)
     ax.axhline(1, color="gray", linewidth=0.8)
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
@@ -200,9 +224,10 @@ def figure_bytes():
     ax.set_xticklabels(["16", "32", "64", "128"])
     ax.set_xlabel("n")
     ax.set_ylabel("bytes of n parallel WXSD / bytes of the compiler")
-    ax.set_title("Advantage in bytes (95% bootstrap CI; the baseline stops at 128)")
+    ax.set_title("Advantage in bytes (95% bootstrap CI; the baseline stops at 128)", fontsize=9.5)
     ax.legend(fontsize=6.5, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.22))
-    fig.suptitle("Communication: n^2.4 against n^3.5 per node, so the advantage grows like n", y=1.02)
+    fig.suptitle(f"Communication: n^{slopes['ic']:.1f} against n^{slopes['par']:.1f} per node, "
+                 f"so the advantage grows like n^{slopes['par'] - slopes['ic']:.1f}", y=1.02)
     save(fig, "bytes_vs_n")
 
 
@@ -376,8 +401,11 @@ def figure_sweep():
 
 
 # 8. View spacing: decision round and bytes against c, with c = 0 (sequential views) at the right.
-SPACINGS = [1, 2, 4, 8, 16, 32, 0]
-SPACING_X = {c: (c if c else 64) for c in SPACINGS}
+SEQ_X = 256
+
+
+def loe_rounds(n, t):
+    return math.ceil(2 * n / (n - t)) + 1
 
 
 def spacing_cells():
@@ -404,18 +432,26 @@ def figure_spacing():
         print("no spacing runs")
         return
     cells = spacing_cells()
+    spacings = sorted({c for by_c in cells.values() for c in by_c}, key=lambda c: c or math.inf)
+    position = {c: (c if c else SEQ_X) for c in spacings}
+    widest = max(c for c in spacings if c)
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
-    styles = {("chaos", 64): ("o", "-"), ("chaos", 128): ("s", "-"), ("mixed", 64): ("^", "--")}
+    markers = {("chaos", 64): ("o", "-"), ("chaos", 128): ("s", "-"), ("mixed", 64): ("^", "--")}
+    up_to_r, seq_rounds, seq_bytes = [], [], []
     for (attack, n, t), by_c in sorted(cells.items()):
         ratio = t / n
-        marker, ls = styles[(attack, n)]
+        marker, ls = markers.get((attack, n), ("D", "-" if attack == "chaos" else "--"))
         label = f"{'WXSD' if attack == 'chaos' else 'mixed'} attack, n = {n}, t = {t} ({len(by_c[1])} seeds)"
-        xs = [SPACING_X[c] for c in SPACINGS if c in by_c]
+        here = [c for c in spacings if c in by_c]
+        xs = [position[c] for c in here]
+
+        def mean_of(c, key, by_c=by_c):
+            return sum(float(r[key]) for r in by_c[c]) / len(by_c[c])
+
         # (a) decision round, absolute
         ys, es = [], []
-        for c in SPACINGS:
-            rows = by_c[c]
-            ds = [float(r["decision"]) for r in rows]
+        for c in here:
+            ds = [float(r["decision"]) for r in by_c[c]]
             m = sum(ds) / len(ds)
             sd = (sum((x - m) ** 2 for x in ds) / (len(ds) - 1)) ** 0.5
             ys.append(m)
@@ -424,21 +460,27 @@ def figure_spacing():
                          elinewidth=0.6, alpha=0.9, label=label)
         # (b) decision round relative to c = 1, paired by seed
         ys, es = [], []
-        for c in SPACINGS:
+        for c in here:
             m, e = paired_ratio(by_c[c], by_c[1], "decision")
             ys.append(m)
             es.append(e)
+            if 0 < c <= loe_rounds(n, t):
+                up_to_r.append(m)
         axes[1].errorbar(xs, ys, yerr=es, marker=marker, linestyle=ls, color=COLORS[ratio], capsize=2, label=label)
         # (c) bytes per honest node
-        ys = [sum(float(r["bytes"]) for r in by_c[c]) / len(by_c[c]) / 1e6 for c in SPACINGS]
-        axes[2].plot(xs, ys, marker=marker, linestyle=ls, color=COLORS[ratio], label=label)
+        axes[2].plot(xs, [mean_of(c, "bytes") / 1e6 for c in here], marker=marker, linestyle=ls,
+                     color=COLORS[ratio], label=label)
+        if 0 in by_c and widest in by_c:
+            seq_rounds.append(mean_of(0, "decision") / mean_of(widest, "decision"))
+            seq_bytes.append(mean_of(widest, "bytes") / mean_of(0, "bytes"))
+    ticks = [c for c in spacings if c == 0 or c & (c - 1) == 0]
     for ax in axes:
         ax.set_xscale("log", base=2)
-        ax.set_xticks([SPACING_X[c] for c in SPACINGS])
-        ax.set_xticklabels([str(c) if c else "seq." for c in SPACINGS])
+        ax.set_xticks([position[c] for c in ticks])
+        ax.set_xticklabels([str(c) if c else "seq." for c in ticks])
         ax.set_xlabel("view spacing c (rounds between view starts)")
-        for ratio, R in [(0.5, 5), (0.75, 9)]:
-            ax.axvline(R, color=COLORS[ratio], linestyle=":", linewidth=1)
+        for ratio in sorted({t / n for _, n, t in cells}):
+            ax.axvline(loe_rounds(1000, int(1000 * ratio)), color=COLORS[ratio], linestyle=":", linewidth=1)
     axes[0].set_ylabel("decision round (mean, 95% CI)")
     axes[0].set_yscale("log")
     axes[0].set_title("Decision round; dotted: c = R")
@@ -448,13 +490,177 @@ def figure_spacing():
     axes[2].set_ylabel("MB sent per honest node (mean)")
     axes[2].set_yscale("log")
     axes[2].set_title("Bytes; views started = latency / c")
-    ref = [1, 2, 4, 8, 16, 32]
-    axes[2].plot(ref, [50000 / c for c in ref], color="gray", linewidth=0.8, linestyle="-.", label="1/c")
-    axes[2].legend(fontsize=6.5, loc="upper right")
-    fig.suptitle("View spacing c at n = 64 and 128: rounds within 4% of c = 1 up to c = R, bytes fall like 1/c; "
-                 "sequential views cost 1.1-2.4x the rounds for 1-3.7x fewer bytes than c = 32 (700 runs, every check passed)",
-                 y=1.02, fontsize=10)
+    ref = [c for c in spacings if c]
+    top = max(float(r["bytes"]) for r in spacing_runs) / 1e6
+    axes[2].plot(ref, [top / c for c in ref], color="gray", linewidth=0.8, linestyle="-.", label="1/c")
+    handles, labels = axes[2].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=7.5, frameon=False, bbox_to_anchor=(0.5, -0.2))
+    failed = sum(1 for r in spacing_runs if r["failed"])
+    sizes = sorted({n for _, n, _ in cells})
+    fig.suptitle(f"View spacing c at n = {' and '.join(str(n) for n in sizes)}: rounds within "
+                 f"{100 * (max(up_to_r) - 1):.0f}% of c = 1 up to c = R, bytes fall like 1/c until the views no longer overlap; "
+                 f"sequential views cost {min(seq_rounds):.1f}-{max(seq_rounds):.1f}x the rounds of c = {widest} for "
+                 f"{min(seq_bytes):.1f}-{max(seq_bytes):.1f}x fewer bytes ({len(spacing_runs):,} runs, "
+                 f"{'every check passed' if failed == 0 else f'{failed} runs with a failed check'})",
+                 y=1.02, fontsize=9.5)
     save(fig, "spacing")
+
+
+# 9. The input size: bytes are a line in L_in, and the comparison with n parallel WXSD turns on it.
+KIB = 1024
+
+
+def size_text(x):
+    if x >= 1024 * KIB:
+        return f"{x / (1024 * KIB):.3g} MiB"
+    return f"{x / KIB:.3g} KiB" if x >= KIB else f"{x:.0f} B"
+
+
+def lin_seeds():
+    """(attack, variant, n, t) -> seed -> {input size: bytes a node sends}, from the input-size
+    campaign and, at 1 KiB, the run of the same cell and seed in the scaling campaign."""
+    at_kib = {(r["experiment"], int(r["n"]), int(r["t"]), r["seed"]): float(r["bytes"]) for r in scale_runs
+              if int(r.get("input_bytes") or KIB) == KIB}
+    seeds = defaultdict(lambda: defaultdict(dict))
+    for r in lin_runs:
+        m = re.fullmatch(r"(chaos|mixed)-(.+)-l\d+k?", r["experiment"])
+        if not m or m.group(2) not in VARIANTS:
+            continue
+        n, t = int(r["n"]), int(r["t"])
+        kib = at_kib.get((f"{m.group(1)}-{m.group(2)}", n, t, r["seed"]))
+        if kib is None:
+            continue
+        by_size = seeds[(m.group(1), m.group(2), n, t)][r["seed"]]
+        by_size[int(r["input_bytes"])] = float(r["bytes"])
+        by_size[KIB] = kib
+    return seeds
+
+
+def lin_line(by_seed, need=()):
+    """Mean over the seeds of the line bytes = A + B L_in through a seed's smallest size and
+    1 KiB, with the mean bytes at each size of `need`; the seeds are those that ran every size."""
+    rows = [sizes for sizes in by_seed.values() if min(sizes) < KIB and all(x in sizes for x in need)]
+    if not rows:
+        return None
+    slopes = [(sizes[KIB] - sizes[min(sizes)]) / (KIB - min(sizes)) for sizes in rows]
+    A = sum(sizes[KIB] - b * KIB for sizes, b in zip(rows, slopes)) / len(rows)
+    B = sum(slopes) / len(rows)
+    points = {x: sum(sizes[x] for sizes in rows) / len(rows) for x in need}
+    return A, B, points, len(rows)
+
+
+def crossover(line, base):
+    """The input size below which `line` is under `base`, or None when there is none."""
+    (A, B), (A0, B0) = line[:2], base[:2]
+    return (A0 - A) / (B - B0) if B > B0 and A0 > A else None
+
+
+def figure_lin():
+    if not lin_runs:
+        print("no input-size runs")
+        return
+    seeds = lin_seeds()
+    attack = "chaos"
+    ratios = [(0.5, "t = n/2"), (0.75, "t = 3n/4")]
+    sizes = sorted({n for a, _, n, _ in seeds if a == attack})
+    shown = max(n for (a, _, n, _), by_seed in seeds.items() if a == attack
+                and any(max(by_size) > KIB for by_size in by_seed.values()))
+    measured = sorted({x for (a, _, n, _), by_seed in seeds.items() if a == attack and n == shown
+                       for by_size in by_seed.values() for x in by_size})
+    fig, axes = plt.subplots(len(ratios), 3, figsize=(13, 7.4))
+    copies = defaultdict(list)       # variant -> B / n^2 over the cells drawn
+    limits = defaultdict(list)       # variant -> crossover / n^2
+    for row, (ratio, rlabel) in zip(axes, ratios):
+        # (a) bytes against the input size at one n, on the seeds that ran every size
+        ax = row[0]
+        t = int(shown * ratio)
+        xs = [2 ** (k / 4) for k in range(4 * 4, 4 * 22 + 1)]
+        count = 0
+        for variant in VARIANTS:
+            line = lin_line(seeds[(attack, variant, shown, t)], measured)
+            if line is None:
+                continue
+            A, B, points, count = line
+            style = variant_style(variant)
+            ax.plot(xs, [(A + B * x) / 1e6 for x in xs], color=style["color"], linestyle=style.get("linestyle", "-"),
+                    linewidth=style["linewidth"])
+            ax.plot(list(points), [y / 1e6 for y in points.values()], linestyle="none",
+                    **{k: v for k, v in style.items() if k not in ("linestyle", "linewidth")})
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        ticks = [32, KIB, 32 * KIB, 1024 * KIB]
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([size_text(x) for x in ticks])
+        ax.set_xlabel("input size L_in")
+        ax.set_ylabel("MB sent per honest node")
+        ax.set_title(f"n = {shown}, {rlabel}: lines through {size_text(measured[0])} and 1 KiB, "
+                     f"markers measured ({count} seeds)", fontsize=9.5)
+        # (b) copies of an input a node sends, over n^2
+        ax = row[1]
+        for variant in VARIANTS:
+            pts = []
+            for n in sizes:
+                line = lin_line(seeds[(attack, variant, n, int(n * ratio))])
+                if line:
+                    pts.append((n, line[1] / n ** 2))
+            if pts:
+                ax.plot([n for n, _ in pts], [y for _, y in pts], label=VARIANTS[variant][0], **variant_style(variant))
+                copies[variant] += [y for _, y in pts]
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        ax.set_xticks(sizes)
+        ax.set_xticklabels([str(n) for n in sizes])
+        yticks = [1, 2, 5, 10, 20, 50, 100]
+        ax.set_yticks(yticks)
+        ax.set_yticklabels([str(y) for y in yticks])
+        ax.minorticks_off()
+        ax.set_ylim(1, 100)
+        ax.set_xlabel("n")
+        ax.set_ylabel("copies of an input a node sends / n^2")
+        ax.set_title(f"{rlabel}: the slope B of the lines, over n^2", fontsize=9.5)
+        # (c) the input size below which a variant sends fewer bytes than n parallel WXSD
+        ax = row[2]
+        for variant in [v for v in VARIANTS if v != "par"]:
+            pts = []
+            for n in sizes:
+                line = lin_line(seeds[(attack, variant, n, int(n * ratio))])
+                base_n = lin_line(seeds[(attack, "par", n, int(n * ratio))])
+                limit = crossover(line, base_n) if line and base_n else None
+                if limit:
+                    pts.append((n, limit))
+            if pts:
+                ax.plot([n for n, _ in pts], [y for _, y in pts], **variant_style(variant))
+                limits[variant] += [y / n ** 2 for n, y in pts]
+        ax.plot(sizes, [n ** 2 for n in sizes], color="gray", linewidth=0.8, linestyle="-.", label="n^2 bytes")
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log", base=2)
+        ax.set_xticks(sizes)
+        ax.set_xticklabels([str(n) for n in sizes])
+        yticks = [2 ** k for k in range(8, 21, 3)]
+        ax.set_yticks(yticks)
+        ax.set_yticklabels([size_text(y) for y in yticks])
+        ax.set_xlabel("n")
+        ax.set_ylabel("input size")
+        ax.set_title(f"{rlabel}: the compiler sends fewer bytes below this size", fontsize=9.5)
+        ax.legend(fontsize=7, loc="lower right")
+    handles, labels = axes[0][1].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels), fontsize=8.5, frameon=False,
+               bbox_to_anchor=(0.5, -0.035))
+
+    def span(values, digits=1):
+        low, high = min(values), max(values)
+        same = round(low, digits) == round(high, digits)
+        return f"{low:.{digits}f}" if same else f"{low:.{digits}f} to {high:.{digits}f}"
+
+    fig.suptitle(f"Input size, WXSD attack, n = {sizes[0]} to {sizes[-1]}: a node sends {span(copies['par'])} n^2 copies "
+                 f"of an input with n parallel WXSD, {span(copies['ic'], 0)} n^2 with the pipelined compiler and "
+                 f"{span(copies['ic-seq-share'])} n^2 with sequential views and shared disclosures;\n"
+                 f"the compiler sends fewer bytes below {span(limits['ic'])} n^2 bytes (pipelined) "
+                 f"or {span(limits['ic-seq-share'], 0)} n^2 bytes (sequential, shared), "
+                 f"since its gain is in the bytes that do not depend on the inputs",
+                 y=1.0, fontsize=10)
+    fig.tight_layout(rect=(0, 0.01, 1, 0.96))
+    save(fig, "input_size")
 
 
 figure_latency()
@@ -465,3 +671,4 @@ figure_chain()
 figure_attacks()
 figure_sweep()
 figure_spacing()
+figure_lin()
