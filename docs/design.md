@@ -751,6 +751,50 @@ that record it.
     What is left is the protocol's own work per node and round, which is
     what the campaign measures.
 
+22. **The simulator keeps no list of a round's copies.** Sequential runs
+    under the WXSD adversary at `t = 3n/4` peaked at 17, 57 and 286 MB for
+    `n = 64, 128, 256`: a factor 3.4, then 5.0, for a simulator whose
+    state was meant to grow as `n^2`.
+
+    *What happened.* A heap profile of the three runs has two allocations
+    that grow eightfold per doubling, 66% of the peak at `n = 256`
+    together. One is the outboxes of decision 21, eight bytes per copy.
+    The other is the list of honest sends an adversary is shown, sixteen
+    bytes per honest copy. In the round where every node forwards the
+    accusations of a view, about `n^2` of them under this adversary, both
+    hold `n^3` entries. Every Byzantine node also read the whole list of
+    honest sends every round, `t (n - t) n^2` reads in that round.
+
+    *The change.* Nobody reads the copies one by one. A view needs each
+    distinct message at the place of its first copy, and the counters
+    need how many copies and bytes were sent. So a copy sent to all is
+    counted for its sender as the outbox is interned, and its place in
+    the delivery order, sender then position, is compared with the
+    earliest one its message has in the pool; the pool's entry is read
+    once per copy and written a few times a round, since the places a
+    thread hands it only grow. A sender's list holds only the messages it
+    sent to some of the nodes. The delivery order of a round is the
+    pool's distinct messages sorted by first copy. An adversary is shown
+    each distinct honest message once, at its first honest copy, as a
+    view shows it; the two adversaries that read the honest sends keep
+    the first signed message of an instance or its longest chain, which
+    later copies cannot change. With `--every-copy` the outboxes are kept
+    whole and the adversaries see every honest copy, as before.
+
+    *What it keeps.* Every result: `eval/compare_sims.py` finds no
+    difference against the binary before the change, with one thread or
+    three and with every copy delivered.
+
+    *What it measures.* On a 2-core machine under the WXSD adversary, a
+    sequential run at `n = 256, t = 192` (145 rounds) goes from 286 MB
+    and 61 s to 128 MB and 58 s, one at `n = 512, t = 384` (424 rounds)
+    from 1.8 GB and 740 s to 668 MB and 655 s, and a pipelined run at
+    `n = 256, t = 192` (82 rounds) from 694 MB and 238 s to 522 MB and
+    212 s. What a round costs now is its distinct messages and one
+    outbox per thread, both `n^2`; a pipelined run also keeps the state
+    of every view in flight at every node, which is most of what is left
+    there.
+
 ## Testing
 
 - Unit and property tests per crate (`cargo test --workspace`).

@@ -331,7 +331,8 @@ docs/design.md; `--no-memo` checks everything at every node): the counts
 and time of checks it reports are its own, the network runner's are the
 measurement. A round's messages are kept once and every node
 reads them (decision 19), each distinct one once (decision 21;
-`--every-copy` delivers every copy), and `--threads k` runs a round's
+`--every-copy` delivers every copy), their copies are counted and not
+listed (decision 22), and `--threads k` runs a round's
 nodes on `k` threads (decision 20; `threads` in an experiment file does
 the same for `run.py` and `crossover.py`); none changes a result.
 `eval/compare_sims.py` runs two binaries over every protocol and

@@ -9,12 +9,16 @@
 //! the same inputs give the same transcript.
 //!
 //! A round's distinct messages are kept once, in a pool keyed by the digest
-//! of their bytes, and a sender's outbox is a list of destinations and pool
-//! indices; a recipient's inbox is a view of them, references to the
+//! of their bytes; a recipient's inbox is a view of them, references to the
 //! messages addressed to it in delivery order. In a forwarding round every
 //! node sends the same messages to everyone, so a round of n parallel WXSD
 //! or of the compiler under attack holds `n^3` to `n^4` copies of `n^2`
-//! distinct messages; the copies cost eight bytes each here.
+//! distinct messages. The copies sent to all are not kept: as a sender's
+//! outbox is interned, each one is counted for the received counters and
+//! compared with the earliest copy of its message so far, which is all a
+//! view needs, so a round costs its distinct messages and one outbox per
+//! thread. Only the messages sent to some of the nodes are listed per
+//! sender.
 //!
 //! By default a view holds each distinct message once, the first copy in
 //! delivery order, while the received counters see every copy. In a
@@ -28,8 +32,10 @@
 //! the distinct messages, not the copies: the first copy sent to all of
 //! each message is the same for every recipient and found once per round,
 //! and of the messages sent to some nodes only the copies that come
-//! before it are looked at per recipient. `with_distinct(false)` delivers
-//! every copy, as the network does, and reads them all.
+//! before it are looked at per recipient. An adversary is shown the honest
+//! sends the same way, each distinct message once at its first copy.
+//! `with_distinct(false)` delivers every copy, as the network does, keeps
+//! every outbox whole and reads them all.
 //!
 //! Every node checks the same signatures on the same bytes, so when the
 //! process has the verification memo on ([`polaris_crypto::memo`], turned
@@ -46,6 +52,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use polaris_core::{
     Ctx, Dest, Metrics, NodeId, NodeSet, Outgoing, Params, Round, RoundMachine, wire,
@@ -95,8 +102,72 @@ struct Pool<Msg> {
 }
 
 struct Shard<Msg> {
-    index: HashMap<Digest, u32, BuildHasherDefault<DigestHasher>>,
+    index: HashMap<Digest, Slot, BuildHasherDefault<DigestHasher>>,
     msgs: Vec<(Msg, u64)>,
+}
+
+/// No copy yet, as a copy's key.
+const NO_COPY: u64 = u64::MAX;
+
+/// A copy's place in the round's delivery order: its sender, then its
+/// position in the sender's outbox.
+fn copy_key(from: NodeId, pos: usize) -> u64 {
+    let pos = u32::try_from(pos).expect("an outbox position fits");
+    (u64::from(from) << 32) | u64::from(pos)
+}
+
+fn key_sender(key: u64) -> NodeId {
+    NodeId::try_from(key >> 32).expect("a key holds a NodeId")
+}
+
+fn key_pos(key: u64) -> u32 {
+    key as u32
+}
+
+/// Where a distinct message is in its pool, and the earliest of its
+/// copies in delivery order: among those sent to all, and among the
+/// honest ones whatever their destination. The copies are not listed:
+/// each is folded in as its sender's outbox is interned, by any thread
+/// and in any order, a minimum not depending on it, and a frozen pool
+/// takes the adversaries' copies of an honest message the same way. A
+/// forwarding round writes a slot a few times and reads it once per
+/// copy, since the keys of a thread's nodes only grow.
+struct Slot {
+    at: u32,
+    first_all: AtomicU64,
+    first_honest: AtomicU64,
+}
+
+/// One copy of a message, as its slot sees it.
+#[derive(Clone, Copy)]
+struct Sending {
+    key: u64,
+    to_all: bool,
+    honest: bool,
+}
+
+impl Slot {
+    fn new(at: u32) -> Self {
+        Self {
+            at,
+            first_all: AtomicU64::new(NO_COPY),
+            first_honest: AtomicU64::new(NO_COPY),
+        }
+    }
+
+    fn note(&self, copy: Sending) {
+        let lower = |first: &AtomicU64| {
+            if copy.key < first.load(Ordering::Relaxed) {
+                first.fetch_min(copy.key, Ordering::Relaxed);
+            }
+        };
+        if copy.to_all {
+            lower(&self.first_all);
+        }
+        if copy.honest {
+            lower(&self.first_honest);
+        }
+    }
 }
 
 impl<Msg> Default for Shard<Msg> {
@@ -132,16 +203,26 @@ impl<Msg> Pool<Msg> {
         }
     }
 
-    /// The index of the message with this digest, stored now if new.
-    fn intern(&self, pool: u32, digest: Digest, msg: impl FnOnce() -> (Msg, u64)) -> u32 {
+    /// The index of the message with this digest, stored now if new, with
+    /// `copy` folded into its slot.
+    fn intern(
+        &self,
+        pool: u32,
+        digest: Digest,
+        copy: Sending,
+        msg: impl FnOnce() -> (Msg, u64),
+    ) -> u32 {
         let shard = shard_of(&digest);
         let mut guard = self.shards[shard].lock().expect("pool lock");
-        if let Some(&i) = guard.index.get(&digest) {
-            return i;
+        if let Some(slot) = guard.index.get(&digest) {
+            slot.note(copy);
+            return slot.at;
         }
         let i = index(pool, shard, guard.msgs.len());
         guard.msgs.push(msg());
-        guard.index.insert(digest, i);
+        let slot = Slot::new(i);
+        slot.note(copy);
+        guard.index.insert(digest, slot);
         i
     }
 
@@ -161,12 +242,12 @@ impl<Msg> Frozen<Msg> {
         Self { shards: Vec::new() }
     }
 
-    fn lookup(&self, digest: &Digest) -> Option<u32> {
-        self.shards
-            .get(shard_of(digest))?
-            .index
-            .get(digest)
-            .copied()
+    fn lookup(&self, digest: &Digest) -> Option<&Slot> {
+        self.shards.get(shard_of(digest))?.index.get(digest)
+    }
+
+    fn slots(&self) -> impl Iterator<Item = &Slot> {
+        self.shards.iter().flat_map(|shard| shard.index.values())
     }
 
     /// A message of this pool by its index.
@@ -234,19 +315,23 @@ impl<Msg> Pools<Msg> {
 const TO_ALL: u32 = u32::MAX;
 const TO_SET: u32 = 1 << 31;
 
-/// A sender's messages of one round: a destination code and a pool index
-/// each, with the destination sets the codes point at and the positions
-/// of the messages not sent to all.
+/// A sender's messages of one round. Those sent to all are counted, with
+/// their bytes, and not listed: the pool holds the first copy of each.
+/// The others are listed, position in the outbox, destination code and
+/// pool index each, with the destination sets the codes point at. When
+/// the recipients read every copy, `every` holds the whole outbox too, a
+/// destination code and a pool index per message.
 #[derive(Clone, Default)]
 struct Sent {
-    dests: Vec<u32>,
-    msgs: Vec<u32>,
+    all_msgs: u64,
+    all_bytes: u64,
+    narrow: Vec<(u32, u32, u32)>,
     sets: Vec<NodeSet>,
-    narrow: Vec<u32>,
+    every: Vec<(u32, u32)>,
 }
 
 impl Sent {
-    fn push(&mut self, to: Dest, msg: u32) {
+    fn push(&mut self, pos: usize, to: Dest, msg: u32, len: u64, every: bool) {
         let code = match to {
             Dest::All => TO_ALL,
             Dest::One(j) => u32::from(j),
@@ -255,11 +340,16 @@ impl Sent {
                 TO_SET | (self.sets.len() as u32 - 1)
             }
         };
-        if code != TO_ALL {
-            self.narrow.push(self.dests.len() as u32);
+        if code == TO_ALL {
+            self.all_msgs += 1;
+            self.all_bytes += len;
+        } else {
+            let pos = u32::try_from(pos).expect("an outbox position fits");
+            self.narrow.push((pos, code, msg));
         }
-        self.dests.push(code);
-        self.msgs.push(msg);
+        if every {
+            self.every.push((code, msg));
+        }
     }
 
     fn includes(&self, code: u32, me: NodeId) -> bool {
@@ -290,7 +380,8 @@ struct Group {
 /// What was sent at the start of a round, as the recipients read it.
 struct Delivery<Msg> {
     pools: Pools<Msg>,
-    /// Every node's sends, by sender, as references into `pools`.
+    /// Every node's sends, by sender: the count of those sent to all, the
+    /// others as references into `pools`.
     sent: Vec<Sent>,
     /// The first copy sent to all of each distinct message so sent, in
     /// delivery order: sender, position in its outbox, pool index. The
@@ -308,33 +399,25 @@ struct Delivery<Msg> {
 
 impl<Msg> Delivery<Msg> {
     fn new(pools: Pools<Msg>, sent: Vec<Sent>) -> Self {
+        let mut all_first: Vec<(NodeId, u32, u32)> = [&pools.honest, &pools.byzantine]
+            .into_iter()
+            .flat_map(|pool| pool.slots())
+            .filter_map(|slot| {
+                let first = slot.first_all.load(Ordering::Relaxed);
+                (first != NO_COPY).then(|| (key_sender(first), key_pos(first), slot.at))
+            })
+            .collect();
+        all_first.sort_unstable_by_key(|&(from, p, _)| (from, p));
+        let all_msgs = sent.iter().map(|out| out.all_msgs).sum();
+        let all_bytes = sent.iter().map(|out| out.all_bytes).sum();
         let mut first_at = vec![u32::MAX; pools.total];
-        let mut copies = vec![0u64; pools.total];
-        let mut all_first = Vec::new();
-        for (s, out) in sent.iter().enumerate() {
-            let from = NodeId::try_from(s).expect("n fits a NodeId");
-            for (p, (&code, &m)) in out.dests.iter().zip(&out.msgs).enumerate() {
-                if code != TO_ALL {
-                    continue;
-                }
-                let d = pools.dense(m);
-                copies[d] += 1;
-                if first_at[d] == u32::MAX {
-                    first_at[d] = all_first.len() as u32;
-                    all_first.push((from, p as u32, m));
-                }
-            }
+        for (k, &(_, _, m)) in all_first.iter().enumerate() {
+            first_at[pools.dense(m)] = k as u32;
         }
-        let all_msgs = copies.iter().sum();
-        let all_bytes = all_first
-            .iter()
-            .map(|&(_, _, m)| copies[pools.dense(m)] * pools.get(m).1)
-            .sum();
         let mut groups: Vec<Group> = Vec::new();
         for (s, out) in sent.iter().enumerate() {
             let from = NodeId::try_from(s).expect("n fits a NodeId");
-            for &p in &out.narrow {
-                let (code, m) = (out.dests[p as usize], out.msgs[p as usize]);
+            for &(p, code, m) in &out.narrow {
                 if groups
                     .last()
                     .is_none_or(|g| g.from != from || g.code != code)
@@ -480,6 +563,7 @@ impl<M: RoundMachine> Simulator<M> {
                 self.threads,
                 &mut self.transcript,
                 self.record_transcript,
+                !self.distinct,
                 None,
                 r0,
                 0,
@@ -496,6 +580,7 @@ impl<M: RoundMachine> Simulator<M> {
                 self.threads,
                 &mut self.transcript,
                 self.record_transcript,
+                !self.distinct,
                 None,
                 r0,
                 1,
@@ -530,6 +615,7 @@ impl<M: RoundMachine> Simulator<M> {
             self.threads,
             &mut self.transcript,
             self.record_transcript,
+            !self.distinct,
             Some(r),
             r + 1,
             0,
@@ -538,17 +624,31 @@ impl<M: RoundMachine> Simulator<M> {
         );
 
         let pool = &honest_pool;
-        let honest_sends: Vec<HonestSend<'_, M::Msg>> = sent
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.nodes[*i].is_honest())
-            .flat_map(|(i, out)| {
-                out.msgs.iter().map(move |&m| HonestSend {
-                    from: NodeId::try_from(i).expect("n fits a NodeId"),
+        let honest_sends: Vec<HonestSend<'_, M::Msg>> = if distinct {
+            let mut firsts: Vec<(u64, u32)> = pool
+                .slots()
+                .map(|slot| (slot.first_honest.load(Ordering::Relaxed), slot.at))
+                .collect();
+            firsts.sort_unstable();
+            firsts
+                .into_iter()
+                .map(|(first, m)| HonestSend {
+                    from: key_sender(first),
                     msg: &pool.get_own(m).0,
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            sent.iter()
+                .enumerate()
+                .filter(|(i, _)| self.nodes[*i].is_honest())
+                .flat_map(|(i, out)| {
+                    out.every.iter().map(move |&(_, m)| HonestSend {
+                        from: NodeId::try_from(i).expect("n fits a NodeId"),
+                        msg: &pool.get_own(m).0,
+                    })
+                })
+                .collect()
+        };
         let byzantine = |_: usize, node: &mut Node<M>, ctx: &mut Ctx| match node {
             Node::Byzantine(a) => {
                 let (inbox, _, _) = view::<M>(prev, ctx.me, distinct);
@@ -562,6 +662,7 @@ impl<M: RoundMachine> Simulator<M> {
             self.threads,
             &mut self.transcript,
             self.record_transcript,
+            !self.distinct,
             Some(r),
             r + 1,
             1,
@@ -589,6 +690,7 @@ impl<M: RoundMachine> Simulator<M> {
         threads: usize,
         transcript: &mut Transcript,
         record: bool,
+        every: bool,
         close: Option<Round>,
         round: Round,
         pool: u32,
@@ -608,7 +710,7 @@ impl<M: RoundMachine> Simulator<M> {
             }
             Some((
                 i,
-                intern::<M>(shared_ref, pool, prior, ctx, round, n, record, out),
+                intern::<M>(shared_ref, pool, prior, ctx, round, n, record, every, out),
             ))
         };
         let results = run_nodes(nodes, ctxs, threads, intern);
@@ -751,12 +853,13 @@ fn intern<M: RoundMachine>(
     round: Round,
     n: usize,
     record: bool,
+    every: bool,
     out: Vec<Outgoing<M::Msg>>,
 ) -> (Sent, Vec<Entry>) {
     let from = ctx.me;
     let mut sent = Sent::default();
     let mut entries = Vec::new();
-    for o in out {
+    for (pos, o) in out.into_iter().enumerate() {
         let bytes = wire::encode(&o.msg).expect("protocol messages serialize");
         let copies = match &o.to {
             Dest::All => n as u64,
@@ -785,11 +888,19 @@ fn intern<M: RoundMachine>(
             }
         }
         let digest: Digest = blake3::hash(&bytes).into();
-        let i = match prior.and_then(|p| p.lookup(&digest)) {
-            Some(i) => i,
-            None => pool.intern(which, digest, || (o.msg, len)),
+        let copy = Sending {
+            key: copy_key(from, pos),
+            to_all: matches!(o.to, Dest::All),
+            honest: prior.is_none(),
         };
-        sent.push(o.to, i);
+        let i = match prior.and_then(|p| p.lookup(&digest)) {
+            Some(slot) => {
+                slot.note(copy);
+                slot.at
+            }
+            None => pool.intern(which, digest, copy, || (o.msg, len)),
+        };
+        sent.push(pos, o.to, i, len, every);
     }
     (sent, entries)
 }
@@ -809,7 +920,7 @@ fn view<'a, M: RoundMachine>(
         let (mut msgs, mut bytes) = (0, 0);
         for (i, out) in d.sent.iter().enumerate() {
             let from = NodeId::try_from(i).expect("n fits a NodeId");
-            for (&code, &m) in out.dests.iter().zip(&out.msgs) {
+            for &(code, m) in &out.every {
                 if !out.includes(code, me) {
                     continue;
                 }

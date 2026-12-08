@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 use polaris_core::{Ctx, Dest, NodeId, NodeSet, Outgoing, Round, RoundMachine};
 
 /// A message an honest node is about to send, as the adversary sees it.
+/// When views hold each distinct message once, so does the list of honest
+/// sends: `from` is then the first honest sender of `msg` in delivery
+/// order.
 pub struct HonestSend<'a, M> {
     pub from: NodeId,
     pub msg: &'a M,
