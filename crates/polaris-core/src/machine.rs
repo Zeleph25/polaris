@@ -75,4 +75,10 @@ pub trait RoundMachine: Send {
     fn tag(_msg: &Self::Msg) -> Option<u32> {
         None
     }
+
+    /// What `msg` is, in the machine's own word, if the machine names the
+    /// kinds of message it sends; drivers count the sends of each kind.
+    fn kind(_msg: &Self::Msg) -> Option<&'static str> {
+        None
+    }
 }

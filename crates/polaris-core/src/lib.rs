@@ -14,7 +14,7 @@ mod types;
 pub mod wire;
 
 pub use machine::{Ctx, RoundMachine};
-pub use metrics::{Counters, Metrics, Record, Tagged};
+pub use metrics::{Counters, KindSent, Metrics, Record, Tagged};
 pub use nodeset::{NodeSet, NodeSetError};
 pub use params::{Params, ParamsError};
 pub use types::{Dest, NodeId, Outgoing, Round, View};

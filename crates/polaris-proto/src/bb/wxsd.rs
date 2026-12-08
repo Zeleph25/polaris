@@ -1231,6 +1231,16 @@ impl RoundMachine for Wxsd {
     fn is_halted(&self) -> bool {
         self.halted
     }
+
+    fn kind(msg: &WxsdMsg) -> Option<&'static str> {
+        Some(match msg {
+            WxsdMsg::Propose(_) => "bb-propose",
+            WxsdMsg::Vote(_) => "bb-vote",
+            WxsdMsg::Commit(_) => "bb-commit",
+            WxsdMsg::Accuse(_) => "bb-accuse",
+            WxsdMsg::Equivocation(_) => "bb-equivocation",
+        })
+    }
 }
 
 impl Broadcast for Wxsd {

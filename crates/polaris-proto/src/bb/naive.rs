@@ -153,6 +153,10 @@ impl RoundMachine for NaiveBroadcast {
     fn is_halted(&self) -> bool {
         self.halted
     }
+
+    fn kind(_msg: &NaiveMsg) -> Option<&'static str> {
+        Some("bb-value")
+    }
 }
 
 impl Broadcast for NaiveBroadcast {

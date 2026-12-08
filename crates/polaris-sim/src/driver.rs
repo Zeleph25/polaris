@@ -871,6 +871,9 @@ fn intern<M: RoundMachine>(
         if let Some(tag) = M::tag(&o.msg) {
             ctx.metrics.sent_tagged(tag, copies, len * copies);
         }
+        if let Some(kind) = M::kind(&o.msg) {
+            ctx.metrics.sent_kind(kind, copies, len * copies);
+        }
         if record {
             match &o.to {
                 Dest::All => {

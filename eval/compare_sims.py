@@ -10,7 +10,8 @@ WXSD, with and without aggregated votes, shared accusations, shared
 disclosures and sequential views, the signed echo, and every adversary
 that applies), then compares what the runs wrote: the Byzantine set, every
 honest node's output and decision round, and every record of its metrics
-file (rounds, messages, bytes, late messages and the per-view tags),
+file (rounds, messages, bytes, late messages, the per-view tags and the
+sends by kind of message when both binaries record them),
 apart from the signature checks and the nanoseconds spent on them, which
 the simulator's memo and the copies a node sees change. --new-args passes
 extra options to the new binary only, for example --threads or
@@ -31,6 +32,8 @@ import sys
 from pathlib import Path
 
 IGNORED_METRICS = {"sig_verify_ns", "sig_verifies"}
+# Fields of a record that a newer binary adds: compared when both write them.
+ADDED_METRICS = {"kinds"}
 IGNORED_OUTPUT = {"resources", "ran_for_ms", "decided_after_ms", "worker_threads"}
 
 IC_DS = ["--protocol", "ic", "--broadcast", "dolev-strong"]
@@ -110,6 +113,11 @@ def first_difference(old, new):
         a, b = old / name, new / name
         if name.endswith(".metrics.jsonl"):
             ra, rb = metrics(a), metrics(b)
+            for x, y in zip(ra, rb):
+                for k in ADDED_METRICS:
+                    if (k in x) != (k in y):
+                        x.pop(k, None)
+                        y.pop(k, None)
             if ra != rb:
                 for i, (x, y) in enumerate(zip(ra, rb)):
                     if x != y:

@@ -679,4 +679,15 @@ impl<B: Broadcast> RoundMachine for Compiler<B> {
             IcMsg::Disclose(_) | IcMsg::Accuse(_) => None,
         }
     }
+
+    /// The round 0 disclosures and the shared ones, the shared
+    /// accusations, and what LearnOrExpose and the broadcast call theirs.
+    fn kind(msg: &Self::Msg) -> Option<&'static str> {
+        match msg {
+            IcMsg::Disclose(_) => Some("disclose"),
+            IcMsg::Accuse(_) => Some("accuse"),
+            IcMsg::Loe { msg, .. } => LearnOrExpose::kind(msg),
+            IcMsg::Bb { msg, .. } => B::kind(msg),
+        }
+    }
 }

@@ -192,4 +192,8 @@ impl<B: Broadcast> RoundMachine for Parallel<B> {
     fn is_halted(&self) -> bool {
         self.halted
     }
+
+    fn kind(msg: &Self::Msg) -> Option<&'static str> {
+        B::kind(&msg.msg)
+    }
 }

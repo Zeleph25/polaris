@@ -376,4 +376,11 @@ impl RoundMachine for LearnOrExpose {
     fn is_halted(&self) -> bool {
         self.halted
     }
+
+    fn kind(msg: &LoeMsg) -> Option<&'static str> {
+        Some(match msg {
+            LoeMsg::Disclose(_) => "loe-disclose",
+            LoeMsg::Accuse(_) => "loe-accuse",
+        })
+    }
 }

@@ -1,0 +1,324 @@
+# Where the bytes go. A node's metrics count what it sends by kind of
+# message: the round 0 disclosures and the shared ones (disclose), the
+# shared accusations (accuse), LearnOrExpose's disclosures and accusations
+# (loe-disclose, loe-accuse) and the broadcast's messages (for WXSD
+# bb-propose, bb-vote, bb-commit, bb-accuse, bb-equivocation). A run sends
+# the same messages at every input size (eval/lin.toml), so the same seeds
+# at two sizes give, kind by kind, the bytes that do not depend on the
+# inputs and the copies of an input a node sends: which messages carry the
+# inputs, and how often.
+# Tier 1: the constructions of eval/crossover.toml on its nine cells with
+# 32-byte and 1 KiB inputs, -l32 and -l1k, five seeds. Tier 2: the compiler
+# at n = 128, three seeds, four threads a run. Run with
+#
+#   python3 eval/crossover.py eval/kinds.toml --out eval/results/kinds --tiers 1 --jobs 48 --reserve-gb 32
+#   python3 eval/crossover.py eval/kinds.toml --out eval/results/kinds --tiers 2 --jobs 12 --reserve-gb 64
+#   python3 eval/claims.py eval/results/kinds
+
+[defaults]
+reps = 5
+max_rounds = 5000
+
+# Tier 1: the crossover cells at two input sizes.
+
+[[experiment]]
+name = "chaos-ic-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-share-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+share_disclosures = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-share-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+input_bytes = 32
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq-share-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-ic-seq-share-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-par-l32"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "chaos-par-l1k"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-seq-share-l32"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 32
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-ic-seq-share-l1k"
+tier = 1
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-par-l32"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+[[experiment]]
+name = "mixed-par-l1k"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 10], [16, 12], [32, 16], [32, 20], [32, 24], [64, 32], [64, 40], [64, 48]]
+
+# Tier 2: the compiler at n = 128 at two input sizes.
+
+[[experiment]]
+name = "chaos-ic-l32"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "chaos-ic-l1k"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "chaos-ic-seq-share-l32"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 32
+adversary = "wxsd-chaos"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "chaos-ic-seq-share-l1k"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-l32"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 32
+adversary = "mixed"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-l1k"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-seq-share-l32"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 32
+adversary = "mixed"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-ic-seq-share-l1k"
+tier = 2
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+threads = 4
+reps = 3
+sizes = [[128, 64], [128, 96]]

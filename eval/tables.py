@@ -5,13 +5,14 @@
 
 <results-dir> holds scale/ (claims.csv and runs.csv of the crossover and
 scaling campaigns read as one), claims/, spacing/ and, when they have
-run, rounds/ and lin/, each as eval/claims.py writes them.
+run, rounds/, lin/ and kinds/, each as eval/claims.py writes them.
 
 Prints the Remark 1 table (the expected maximum of the broadcast latencies
 against lc_BB and against the bound a geometric tail gives), the
 dissemination table, the view-spacing tables (measured, then the decision
 round at every spacing from the schedule of the views), the table of the
-shorter LearnOrExpose round counts and the input-size tables.
+shorter LearnOrExpose round counts, the input-size tables and the bytes
+by kind of message.
 """
 
 import csv
@@ -214,11 +215,11 @@ for key in sorted(schedules, key=lambda k: (k[0] != "chaos-ic", k[2] / k[1], k[1
 # size, so the bytes a node sends are a line in L_in: bytes = A + B L_in, with B the copies of an
 # input it sends. A and B per seed from the 32-byte and 1 KiB runs, the line against the 64 KiB runs,
 # and the input size below which a variant of the compiler sends fewer bytes than n parallel WXSD.
+VARIANTS = {"ic": "pipelined", "ic-share": "pipelined, shared disclosures", "ic-seq": "sequential",
+            "ic-seq-share": "sequential, shared disclosures", "par": "n parallel WXSD"}
+KIB = 1024
 lin_runs = read(f"{ROOT}/lin/runs.csv") if os.path.exists(f"{ROOT}/lin/runs.csv") else []
 if lin_runs:
-    VARIANTS = {"ic": "pipelined", "ic-share": "pipelined, shared disclosures", "ic-seq": "sequential",
-                "ic-seq-share": "sequential, shared disclosures", "par": "n parallel WXSD"}
-    KIB = 1024
     at_kib = {(r["experiment"], int(r["n"]), int(r["t"]), r["seed"]): r for r in scale_runs
               if int(r.get("input_bytes") or KIB) == KIB}
     lines = defaultdict(dict)       # (attack, variant, n, t) -> seed -> (A, B)
@@ -281,3 +282,53 @@ if lin_runs:
         A, B = cell[key]
         ratios = " | ".join(f"{(base[0] + base[1] * x) / (A + B * x):.2f}" for x in SIZES)
         print(f"| {'WXSD' if attack == 'chaos' else 'mixed'} | {VARIANTS[variant]} | {n} | {t} | {ratios} |")
+
+# 8. Where the bytes go (eval/kinds.toml). The bytes a node sends by kind of message, at two input
+# sizes on the same seeds, are a line in L_in kind by kind: its slope is the copies of an input the
+# node sends in messages of that kind, its intercept their bytes that do not depend on the inputs.
+kinds_path = f"{ROOT}/kinds/kinds.csv"
+if os.path.exists(kinds_path):
+    by_size = defaultdict(dict)     # (attack, variant, n, t, seed, kind) -> input size -> bytes
+    for r in read(kinds_path):
+        m = re.fullmatch(r"(chaos|mixed)-(.+)-l\d+k?", r["experiment"])
+        if m and m.group(2) in VARIANTS:
+            key = (m.group(1), m.group(2), int(r["n"]), int(r["t"]), r["seed"], r["kind"])
+            by_size[key][int(r["input_bytes"])] = float(r["bytes"])
+    parts = defaultdict(lambda: defaultdict(list))      # (attack, variant, n, t) -> kind -> [(A, B)] over the seeds
+    for (attack, variant, n, t, seed, kind), sizes in by_size.items():
+        if len(sizes) >= 2:
+            small, large = min(sizes), max(sizes)
+            B = (sizes[large] - sizes[small]) / (large - small)
+            parts[(attack, variant, n, t)][kind].append((sizes[large] - B * large, B))
+    cells = {}
+    for key, kinds in parts.items():
+        seeds = max(len(v) for v in kinds.values())
+        cells[key] = (seeds, {kind: (sum(a for a, _ in v) / seeds, sum(b for _, b in v) / seeds) for kind, v in kinds.items()})
+    order = sorted(cells, key=lambda k: (k[0], list(VARIANTS).index(k[1]), k[2], k[3]))
+
+    def kind_table(title, total_label, pick, scale, preferred):
+        totals = defaultdict(float)
+        for _, kinds in cells.values():
+            for kind, line in kinds.items():
+                totals[kind] += max(pick(line), 0)
+        shown = [k for k in preferred if totals.get(k, 0) > 0]
+        shown += sorted((k for k in totals if k not in shown and totals[k] > 0.005 * sum(totals.values())),
+                        key=lambda k: -totals[k])
+        print(f"\n### {title}\n")
+        print(f"| attack | construction | n | t | seeds | {total_label} | " + " | ".join(shown) + " |")
+        print("| --- | --- | --- | --- | --- | --- | " + " | ".join("---" for _ in shown) + " |")
+        for key in order:
+            attack, variant, n, t = key
+            seeds, kinds = cells[key]
+            total = sum(pick(line) for line in kinds.values())
+            shares = " | ".join(f"{pick(kinds[k]) / total:.0%}" if k in kinds else "-" for k in shown)
+            print(f"| {'WXSD' if attack == 'chaos' else 'mixed'} | {VARIANTS[variant]} | {n} | {t} | {seeds} | "
+                  f"{total / scale:,.{0 if scale == 1 else 2}f} | {shares} |")
+
+    print("\n## Where the bytes go")
+    kind_table("The copies of an input a node sends, by kind of message", "B: copies of an input",
+               lambda line: line[1], 1, ["disclose", "loe-disclose", "bb-propose", "bb-equivocation", "bb-chain"])
+    kind_table("The bytes that do not depend on the inputs, by kind of message", "A: MB at L_in = 0",
+               lambda line: line[0], 1e6,
+               ["loe-accuse", "bb-accuse", "accuse", "bb-vote", "bb-commit", "bb-propose", "bb-equivocation",
+                "loe-disclose", "disclose"])

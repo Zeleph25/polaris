@@ -8,7 +8,9 @@ Reads every finished run in the layout of crossover.py and run.py
 (<experiment>/n<n>-t<t>/rep<k>/run.json and runs/) and writes claims.md and
 claims.csv under the first directory, one row per cell and claim with the
 prediction, the observation and a verdict, and runs.csv, one row per run
-with the facts the claims are checked on. Several directories are read as
+with the facts the claims are checked on. When the runs record what a node
+sends by kind of message, kinds.csv has one row per run and kind, the mean
+over the honest nodes. Several directories are read as
 one campaign, so the sizes of one can continue those of another. The
 leader of a view is recomputed from the
 run's seed with `polaris keygen` (the crs) and HMAC-SHA-256, as
@@ -32,7 +34,8 @@ over WXSD lasting to the end of the epoch after the one its broadcast
 delivered in. Under the
 crafting leader of eval/attacks.toml, every completed view a Byzantine
 node led is invalid when odd (it exposed an honest node) and accepted when
-even (a Byzantine one).
+even (a Byzantine one). The bytes a node sends by kind of message add up
+to the bytes it sends, every message having a kind.
 
 Per cell: the share of honest leaders over the first --views views of every
 seed against (n - t) / n (the fairness of the election, Module 2) and the
@@ -135,6 +138,7 @@ def read_run(d, leaders, views):
             "output": json.dumps(out["output"], sort_keys=True),
             "valid": aggregate.valid(out["output"], honest, meta.get("input_bytes", 0)),
             "views": {tg["tag"]: tg for tg in summary.get("tags", [])},
+            "kinds": {k["name"]: (k["msgs_sent"], k["bytes_sent"]) for k in summary.get("kinds", [])},
         }
     if not nodes or any(v["decision"] is None for v in nodes.values()):
         return None
@@ -162,7 +166,10 @@ def check_run(run):
         "skew": max(decisions) - min(decisions) <= skew,
         "same_view": None, "first_honest": None, "honest_accepted": None,
         "acceptance": None, "latency": None, "views": None, "schedule": None, "crafted": None,
+        "kinds": None,
     }
+    if all(nd["kinds"] for nd in nodes.values()):
+        res["kinds"] = all(sum(b for _, b in nd["kinds"].values()) == nd["bytes"] for nd in nodes.values())
     facts = {"decision": max(decisions), "latency": max(decisions) + skew, "c": c, "R": R, "skew": skew}
     if not ic:
         return res, facts
@@ -246,6 +253,7 @@ CHECKS = [
     ("views", "views <= ceil(lat / c)"),
     ("schedule", "decision = view schedule"),
     ("crafted", "crafted views"),
+    ("kinds", "bytes = sum over kinds"),
 ]
 
 
@@ -270,6 +278,25 @@ def run_row(run, res, facts):
         "bytes": statistics.mean(nd["bytes"] for nd in run["nodes"].values()),
         "failed": ";".join(k for k, v in res.items() if v is False),
     }
+
+
+KIND_FIELDS = ("experiment", "protocol", "n", "t", "seed", "input_bytes", "kind", "msgs", "bytes")
+
+
+def kind_rows(run):
+    """One row per kind of message the run's honest nodes sent, for
+    kinds.csv: the mean messages and bytes over the nodes."""
+    nodes = list(run["nodes"].values())
+    rows = []
+    for kind in sorted(set().union(*(nd["kinds"] for nd in nodes))):
+        rows.append({
+            "experiment": run["meta"]["experiment"], "protocol": run["meta"]["protocol"],
+            "n": run["n"], "t": run["t"], "seed": run["seed"],
+            "input_bytes": run["meta"].get("input_bytes", 0), "kind": kind,
+            "msgs": statistics.mean(nd["kinds"].get(kind, (0, 0))[0] for nd in nodes),
+            "bytes": statistics.mean(nd["kinds"].get(kind, (0, 0))[1] for nd in nodes),
+        })
+    return rows
 
 
 def summarize(cell, runs, results, views):
@@ -390,6 +417,7 @@ def main():
 
     rows = []
     run_rows = []
+    by_kind = []
     failures = []
     for cell in sorted(cells):
         runs = cells[cell]
@@ -399,6 +427,7 @@ def main():
                 if res[key] is False:
                     failures.append(f"{cell[0]} n={cell[1]} t={cell[2]} seed {r['seed']}: {label}")
             run_rows.append(run_row(r, res, facts))
+            by_kind.extend(kind_rows(r))
         rows.append(summarize(cell, runs, results, args.views))
 
     fields = sorted({k for row in rows for k in row}, key=lambda k: (k not in ("experiment", "n", "t", "runs"), k))
@@ -410,6 +439,11 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(RUN_FIELDS))
         w.writeheader()
         w.writerows(run_rows)
+    if by_kind:
+        with open(root / "kinds.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(KIND_FIELDS))
+            w.writeheader()
+            w.writerows(by_kind)
 
     lines = ["# The paper's claims against the runs", "",
              f"{sum(len(v) for v in cells.values())} finished runs in {len(cells)} cells; "

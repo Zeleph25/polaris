@@ -795,6 +795,26 @@ that record it.
     of every view in flight at every node, which is most of what is left
     there.
 
+23. **What a node sends is counted by kind of message.** The input-size
+    campaign gives the copies of an input a node sends, 15 to 66 `n^2`
+    for the pipelined compiler under the WXSD adversary against about
+    2 `n^2` for `n` parallel WXSD, but not the messages they travel in. A
+    machine may name the kinds of message it sends
+    (`RoundMachine::kind`): the compiler has `disclose` for the round 0
+    disclosures and the shared ones, `accuse` for the shared accusations,
+    `loe-disclose` and `loe-accuse` for LearnOrExpose, and the
+    broadcast's own names, for WXSD `bb-propose`, `bb-vote`, `bb-commit`,
+    `bb-accuse` and `bb-equivocation`; the baseline has the broadcast's.
+    Both drivers count the sends of each kind where they count the tagged
+    ones (decision 16), and the summary line of a node's metrics lists
+    them as `kinds`. Every message of the compiler and of the baseline
+    has a kind, so the kinds add up to the node's totals, which
+    `claims.py` checks on every run that records them. A run sends the
+    same messages at every input size, so two sizes on the same seeds
+    split each kind into its bytes that do not depend on the inputs and
+    the copies of an input it carries (`eval/kinds.toml`, printed by
+    `eval/tables.py`).
+
 ## Testing
 
 - Unit and property tests per crate (`cargo test --workspace`).

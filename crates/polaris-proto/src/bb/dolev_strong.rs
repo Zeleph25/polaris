@@ -230,6 +230,10 @@ impl RoundMachine for DolevStrong {
     fn is_halted(&self) -> bool {
         self.halted
     }
+
+    fn kind(_msg: &DsMsg) -> Option<&'static str> {
+        Some("bb-chain")
+    }
 }
 
 impl Broadcast for DolevStrong {

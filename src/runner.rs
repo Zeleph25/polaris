@@ -106,7 +106,7 @@ where
 
     tokio::time::sleep_until(start.into()).await;
     let first = machine.start(&mut ctx);
-    send_all(&transport, &mut ctx, 0, first, M::tag);
+    send_all(&transport, &mut ctx, 0, first, M::tag, M::kind);
 
     let mut round: Round = 0;
     loop {
@@ -151,7 +151,7 @@ where
             machine.end_round(&mut ctx, round, &inbox)
         };
         ctx.metrics.end_round(round);
-        send_all(&transport, &mut ctx, round + 1, out, M::tag);
+        send_all(&transport, &mut ctx, round + 1, out, M::tag, M::kind);
 
         if decided_at.is_none() && machine.output().is_some() {
             decided_at = Some(round);
@@ -269,6 +269,7 @@ fn send_all<M: Serialize>(
     round: Round,
     out: Vec<polaris_core::Outgoing<M>>,
     tag: fn(&M) -> Option<u32>,
+    kind: fn(&M) -> Option<&'static str>,
 ) {
     let n = ctx.params.n;
     let mut common: Vec<Vec<u8>> = Vec::new();
@@ -285,6 +286,10 @@ fn send_all<M: Serialize>(
         if let Some(t) = tag(&o.msg) {
             ctx.metrics
                 .sent_tagged(t, copies, payload.len() as u64 * copies);
+        }
+        if let Some(k) = kind(&o.msg) {
+            ctx.metrics
+                .sent_kind(k, copies, payload.len() as u64 * copies);
         }
         msgs += copies;
         bytes += payload.len() as u64 * copies;

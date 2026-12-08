@@ -48,8 +48,10 @@ polaris/                   root package: the node binary
                            on the compiler at the campaign's sizes, scale.toml the
                            compiler at n = 128, 256 and 512, spacing.toml the view
                            spacing c from 1 to 128 and sequential, lin.toml the
-                           campaign's cells at two other input sizes, rounds.toml
-                           the compiler with the shorter LearnOrExpose round counts
+                           campaign's cells at two other input sizes, kinds.toml
+                           the bytes by kind of message at two input sizes,
+                           rounds.toml the compiler with the shorter LearnOrExpose
+                           round counts
     run.py                 runs a matrix, one process per node, on this host or over ssh
     crossover.py           runs the simulator cells of a matrix many at a time
     aggregate.py           tables and plots from a results directory
@@ -172,9 +174,10 @@ Each node writes into its `out_dir`:
 
 - `node-<i>.metrics.jsonl`: one line per round (messages and bytes sent and
   received, late messages, signature verifications and their time) and a
-  `summary` line with the totals and the decision round; a late message is
-  one that arrived after the end of the round it was sent in, so a nonzero
-  count means the round length was too short for that network;
+  `summary` line with the totals, the decision round, what each view of
+  the compiler cost and what the node sent of each kind of message; a late
+  message is one that arrived after the end of the round it was sent in,
+  so a nonzero count means the round length was too short for that network;
 - `node-<i>.transcript.jsonl`: what the node received in each round, with
   order-independent digests, in the format the simulator produces, so the two
   can be diffed;
@@ -761,6 +764,22 @@ compiler and for the baseline, and the third checks the line:
 python3 eval/crossover.py eval/lin.toml --out eval/results/lin --tiers 1,3 --jobs 48 --reserve-gb 32
 python3 eval/crossover.py eval/lin.toml --out eval/results/lin --tiers 2 --jobs 12 --reserve-gb 64
 python3 eval/claims.py eval/results/lin
+```
+
+`eval/kinds.toml` says which messages those copies travel in. A node
+counts what it sends by kind of message: the disclosures of round 0 and
+the shared ones, the shared accusations, the disclosures and accusations
+of LearnOrExpose, and the broadcast's proposals, votes, commits,
+accusations and equivocation proofs. The kinds add up to the node's
+bytes, which `claims.py` checks, and two input sizes on the same seeds
+split each kind into the bytes that do not depend on the inputs and the
+copies of an input it carries; `claims.py` writes them to `kinds.csv` and
+`tables.py` prints both splits:
+
+```
+python3 eval/crossover.py eval/kinds.toml --out eval/results/kinds --tiers 1 --jobs 48 --reserve-gb 32
+python3 eval/crossover.py eval/kinds.toml --out eval/results/kinds --tiers 2 --jobs 12 --reserve-gb 64
+python3 eval/claims.py eval/results/kinds
 ```
 
 ## Conventions

@@ -191,6 +191,17 @@ fn every_view_is_costed_and_its_outcome_recorded() {
         let in_views: u64 = tags.values().map(|t| t.bytes_sent).sum();
         let round0 = m.rounds()[0].1.bytes_sent;
         assert_eq!(m.total().bytes_sent, in_views + round0);
+        // Every message has a kind, so the kinds add up to the totals,
+        // and the round 0 disclosure is the only one of its kind here.
+        let kinds = m.kinds();
+        let (msgs, bytes) = kinds
+            .values()
+            .fold((0, 0), |(m, b), (km, kb)| (m + km, b + kb));
+        assert_eq!((msgs, bytes), (m.total().msgs_sent, m.total().bytes_sent));
+        assert_eq!(kinds["disclose"].1, round0);
+        for kind in ["loe-disclose", "bb-chain"] {
+            assert!(kinds[kind].1 > 0, "{kind}");
+        }
     }
 }
 

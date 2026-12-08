@@ -52,6 +52,14 @@ pub struct Tagged {
     pub outcome: Option<String>,
 }
 
+/// What a node sent of one kind of message, as its machine names them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindSent {
+    pub name: String,
+    pub msgs_sent: u64,
+    pub bytes_sent: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
@@ -69,6 +77,10 @@ pub enum Record {
         total: Counters,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<Tagged>,
+        /// The sends by kind of message; they add up to the totals when
+        /// the machine names every message it sends.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kinds: Vec<KindSent>,
     },
 }
 
@@ -79,6 +91,7 @@ pub struct Metrics {
     rounds: Vec<(Round, Counters)>,
     decision_round: Option<Round>,
     tags: BTreeMap<u32, Tagged>,
+    kinds: BTreeMap<&'static str, (u64, u64)>,
 }
 
 impl Metrics {
@@ -93,6 +106,18 @@ impl Metrics {
         let t = self.tag_mut(tag);
         t.msgs_sent += msgs;
         t.bytes_sent += bytes;
+    }
+
+    /// Counts sends of one kind of message, on top of [`Metrics::sent`].
+    pub fn sent_kind(&mut self, kind: &'static str, msgs: u64, bytes: u64) {
+        let (m, b) = self.kinds.entry(kind).or_default();
+        *m += msgs;
+        *b += bytes;
+    }
+
+    /// Messages and bytes sent so far, by kind of message.
+    pub fn kinds(&self) -> &BTreeMap<&'static str, (u64, u64)> {
+        &self.kinds
     }
 
     pub fn tag_started(&mut self, tag: u32, round: Round) {
@@ -198,6 +223,15 @@ impl Metrics {
             decision_round: self.decision_round,
             total: self.total(),
             tags: self.tags.values().cloned().collect(),
+            kinds: self
+                .kinds
+                .iter()
+                .map(|(name, (msgs, bytes))| KindSent {
+                    name: (*name).to_owned(),
+                    msgs_sent: *msgs,
+                    bytes_sent: *bytes,
+                })
+                .collect(),
         });
         out
     }
@@ -261,5 +295,27 @@ mod tests {
         assert!(
             matches!(back, Record::Summary { ref tags, .. } if tags[0].tag == 1 && tags[0].bytes_sent == 200)
         );
+    }
+
+    #[test]
+    fn kinds_count_their_sends() {
+        let mut m = Metrics::default();
+        m.sent(5, 500);
+        m.sent_kind("vote", 2, 200);
+        m.sent_kind("propose", 1, 100);
+        m.sent_kind("vote", 2, 200);
+        assert_eq!(m.kinds()["vote"], (4, 400));
+        let json = serde_json::to_string(m.records(0).last().unwrap()).unwrap();
+        let back: Record = serde_json::from_str(&json).unwrap();
+        let Record::Summary { kinds, .. } = back else {
+            panic!("the last record is the summary");
+        };
+        let names: Vec<&str> = kinds.iter().map(|k| k.name.as_str()).collect();
+        assert_eq!(names, ["propose", "vote"]);
+        assert_eq!(kinds[1].bytes_sent, 400);
+        // A summary without kinds, as older files have it, still reads.
+        let plain = serde_json::to_string(Metrics::default().records(0).last().unwrap()).unwrap();
+        assert!(!plain.contains("kinds"));
+        assert!(serde_json::from_str::<Record>(&plain).is_ok());
     }
 }
