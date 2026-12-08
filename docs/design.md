@@ -820,12 +820,14 @@ that record it.
   "Checking the paper's claims"): per run, consistency, validity,
   decisions within `Delta_sim`, the decided view at or before the first
   honest leader's (recomputed from the seed), honest leaders' views
-  accepted, Claim 1 of the proof of Theorem 5.1, and the proof's latency
-  bound; per cell, the election's fairness, the bound in expectation, and
-  the decision round and bytes across `n`. `eval/claims.toml` adds the
-  seeds the distributions need. In debug builds LearnOrExpose asserts the
-  distance-growth invariant of the proof of its Progress: a party still
-  unresolved in round `r` is at distance at least `r`.
+  accepted, Claim 1 of the proof of Theorem 5.1, the proof's latency
+  bound, and the decision round against the schedule of the views, which
+  gives it exactly; per cell, the election's fairness, the bound in
+  expectation, and the decision round and bytes across `n`.
+  `eval/claims.toml` adds the seeds the distributions need. In debug
+  builds LearnOrExpose asserts the distance-growth invariant of the proof
+  of its Progress: a party still unresolved in round `r` is at distance at
+  least `r`.
 - The round count of LearnOrExpose is a switch (`--loe-rounds`,
   `CompilerConfig::with_loe_rounds`, `LearnOrExpose::with_rounds`): the
   paper's `R` by default, or the two shorter counts the diameter of the

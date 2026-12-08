@@ -23,7 +23,13 @@ leader is accepted (progress and the broadcast's validity); honest nodes
 agree on the outcome of every completed view (Claim 1); with pipelined
 views, the round at which the last honest node halts is at most
 1 + U* c + R + Delta_sim + max over the views u <= U* of the broadcast's
-rounds in view u, and at most ceil(latency / c) views started. Under the
+rounds in view u, and at most ceil(latency / c) views started. The
+decision round is also compared with the schedule of the views, which
+gives it exactly: the largest, over the views u <= U*, of
+(u - 1) c + R + the broadcast's rounds in view u when views are pipelined,
+and the sum of the views' lengths when they are sequential, a failed view
+over WXSD lasting to the end of the epoch after the one its broadcast
+delivered in. Under the
 crafting leader of eval/attacks.toml, every completed view a Byzantine
 node led is invalid when odd (it exposed an honest node) and accepted when
 even (a Byzantine one).
@@ -155,7 +161,7 @@ def check_run(run):
         "validity": all(v["valid"] for v in nodes.values()) if all(v["valid"] is not None for v in nodes.values()) else None,
         "skew": max(decisions) - min(decisions) <= skew,
         "same_view": None, "first_honest": None, "honest_accepted": None,
-        "acceptance": None, "latency": None, "views": None, "crafted": None,
+        "acceptance": None, "latency": None, "views": None, "schedule": None, "crafted": None,
     }
     facts = {"decision": max(decisions), "latency": max(decisions) + skew, "c": c, "R": R, "skew": skew}
     if not ic:
@@ -210,6 +216,21 @@ def check_run(run):
         facts["bound"] = 1 + u_star * c + R + skew + max(bb[v] for v in range(1, u_star + 1))
         res["latency"] = facts["latency"] <= facts["bound"]
         res["views"] = facts["views_started"] <= math.ceil(facts["latency"] / c)
+    # The decision round from the schedule of the views alone. View u starts
+    # c (u - 1) rounds after view 1 and ends R + its broadcast's rounds
+    # later, and the decision waits for every view up to U*. Sequential
+    # views follow one another; over WXSD a view that fails hands over at
+    # the end of the epoch after the one its broadcast delivered in, an
+    # epoch being three phases of the paper's R rounds.
+    if u_star is not None and all(v in bb for v in range(1, u_star + 1)):
+        if c > 0:
+            facts["schedule"] = max((v - 1) * c + R + bb[v] for v in range(1, u_star + 1))
+        elif meta.get("broadcast") == "wxsd":
+            epoch = 3 * loe_rounds(n, t)
+            failed = sum(R + (math.ceil(bb[v] / epoch) + 1) * epoch for v in range(1, u_star))
+            facts["schedule"] = failed + R + bb[u_star]
+        if "schedule" in facts:
+            res["schedule"] = facts["decision"] == facts["schedule"]
     return res, facts
 
 
@@ -223,6 +244,7 @@ CHECKS = [
     ("acceptance", "Claim 1"),
     ("latency", "latency bound"),
     ("views", "views <= ceil(lat / c)"),
+    ("schedule", "decision = view schedule"),
     ("crafted", "crafted views"),
 ]
 

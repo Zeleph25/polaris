@@ -631,7 +631,13 @@ completed view's outcome (Claim 1 of the proof), and, with pipelined
 views, the halting round within the proof's bound
 `1 + U* c + R + Delta_sim + max Lat_BB`, the maximum over the views up to
 `U*` of the rounds their broadcast took, and the views started within
-`ceil(latency / c)`. The leaders are recomputed from each run's seed
+`ceil(latency / c)`. The decision round is also compared with what the
+schedule of the views gives, which is exact: view `u` starts `(u - 1) c`
+rounds after the first and ends `R + Lat_BB(u)` rounds later, so the
+decision falls at the largest `(u - 1) c + R + Lat_BB(u)` over the views
+up to `U*`; with sequential views it is the sum of the views' lengths, a
+failed view over WXSD lasting to the end of the epoch after the one its
+broadcast delivered in. The leaders are recomputed from each run's seed
 (`polaris keygen` gives the crs; the PRF is HMAC-SHA-256), so a run does
 not record them. Per cell: the honest-leader share over the first 100
 views of every seed against `(n - t) / n`, the mean of `X` against
