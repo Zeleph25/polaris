@@ -1,14 +1,25 @@
-# Does what holds up to n = 64 hold at n = 128, 256 and 512? The compiler
-# under both adversaries, pipelined and with sequential views and shared
-# disclosures, at t = n/2 and t = 3n/4, ten seeds a cell (five at 512);
-# the baseline at n = 128 only, where it still fits. The tiers go up in
-# size, so the campaign can stop after any of them. Run with
-# eval/crossover.py, then read the results with eval/claims.py:
+# Does what holds up to n = 64 hold at n = 128, 256 and 512, and at 1024
+# and 2048? The compiler under both adversaries, pipelined and with
+# sequential views and shared disclosures, at t = n/2 and t = 3n/4, ten
+# seeds a cell (five at 512 and 1024, three at 2048); the baseline at
+# n = 128 only, where it still fits. The tiers go up in size, so the
+# campaign can stop after any of them. Run with eval/crossover.py, then
+# read the results with eval/claims.py:
 #
-#   python3 eval/crossover.py eval/scale.toml --out eval/results/scale --jobs 12 --reserve-gb 64
+#   python3 eval/crossover.py eval/scale.toml --out eval/results/scale --tiers 1,2,3 --jobs 12 --reserve-gb 64
 #   python3 eval/claims.py eval/results/scale
 #
-# Each run uses four threads; --jobs 12 fills 48 cores.
+# Each run of tiers 1 to 3 uses four threads; --jobs 12 fills 48 cores.
+#
+# Tiers 4 and 5 are n = 1024 and 2048, eight threads a run. The length of
+# a run depends on its seed far more than on anything else (16 to 1891
+# rounds at n = 256), and every honest node writes the n inputs it
+# decided, up to 1 GB a run at n = 1024. So measure seed 0 of every cell
+# first and size --jobs and --timeout-h from the times and the memory it
+# prints:
+#
+#   python3 eval/crossover.py eval/scale.toml --out eval/results/scale --tiers 4 --pilot --jobs 8 --timeout-h 24 --reserve-gb 64
+#   python3 eval/crossover.py eval/scale.toml --out eval/results/scale --tiers 4 --jobs 6 --timeout-h 24 --reserve-gb 64
 
 [defaults]
 reps = 10
@@ -190,3 +201,119 @@ input_bytes = 1024
 adversary = "mixed"
 reps = 5
 sizes = [[512, 256], [512, 384]]
+
+# Tier 4: n = 1024, the compiler, five seeds, eight threads.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 4
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 5
+threads = 8
+sizes = [[1024, 512], [1024, 768]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 4
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 5
+threads = 8
+sizes = [[1024, 512], [1024, 768]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 4
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 5
+threads = 8
+sizes = [[1024, 512], [1024, 768]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 4
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 5
+threads = 8
+sizes = [[1024, 512], [1024, 768]]
+
+# Tier 5: n = 2048, the compiler, three seeds, eight threads.
+
+[[experiment]]
+name = "chaos-ic"
+tier = 5
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 3
+threads = 8
+sizes = [[2048, 1024], [2048, 1536]]
+
+[[experiment]]
+name = "chaos-ic-seq-share"
+tier = 5
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 3
+threads = 8
+sizes = [[2048, 1024], [2048, 1536]]
+
+[[experiment]]
+name = "mixed-ic"
+tier = 5
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 3
+threads = 8
+sizes = [[2048, 1024], [2048, 1536]]
+
+[[experiment]]
+name = "mixed-ic-seq-share"
+tier = 5
+mode = "sim"
+protocol = "ic"
+broadcast = "wxsd"
+aggregate_votes = true
+view_spacing = 0
+share_disclosures = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 3
+threads = 8
+sizes = [[2048, 1024], [2048, 1536]]

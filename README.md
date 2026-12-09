@@ -46,7 +46,7 @@ polaris/                   root package: the node binary
                            compiler against n parallel WXSD under attack, claims.toml the
                            seeds the paper's latency claims need, attacks.toml the attacks
                            on the compiler at the campaign's sizes, scale.toml the
-                           compiler at n = 128, 256 and 512, spacing.toml the view
+                           compiler at n = 128 to 2048, spacing.toml the view
                            spacing c from 1 to 128 and sequential, lin.toml the
                            campaign's cells at two other input sizes, kinds.toml
                            the bytes by kind of message at two input sizes,
@@ -620,13 +620,15 @@ runs of a campaign, every honest node's files of every finished run:
 python3 eval/claims.py eval/results/crossover
 python3 eval/crossover.py eval/claims.toml --out eval/results/claims --jobs 48 --reserve-gb 32
 python3 eval/claims.py eval/results/claims
-python3 eval/crossover.py eval/scale.toml --out eval/results/scale --jobs 12 --reserve-gb 64
+python3 eval/crossover.py eval/scale.toml --out eval/results/scale --tiers 1,2,3 --jobs 12 --reserve-gb 64
 python3 eval/claims.py eval/results/crossover eval/results/scale
 ```
 
 Several directories are read as one campaign, so the last line checks the
 sizes of `eval/scale.toml` (n = 128, 256 and 512) after the crossover
-campaign's (n = 10 to 64).
+campaign's (n = 10 to 64). Tiers 4 and 5 of `eval/scale.toml` are
+n = 1024 and 2048; its header says how to measure one seed of every cell
+before running them.
 
 Per run: consistency and validity of the decided vector, honest decisions
 within `Delta_sim` rounds of each other, one decided view `U*` at or
