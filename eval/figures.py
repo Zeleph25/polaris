@@ -6,13 +6,14 @@
 <results-dir> holds crossover/, claims/ and attacks/ with summary.csv,
 claims.csv, runs.csv (and crossover/crossover.csv) as eval/claims.py and
 eval/crossover_report.py write them, scale/ with the claims.csv and
-runs.csv of the crossover and scaling campaigns read as one (n = 16 to
-512), spacing/ and lin/ with the runs.csv of the view-spacing and
+runs.csv of the crossover and scaling campaigns read as one (n = 16 and
+up), spacing/ and lin/ with the runs.csv of the view-spacing and
 input-size campaigns, sweep.log (the table of the full LearnOrExpose
 sweep) and chain.log (the table of the chain_of_cliques test), both from
 `cargo test ... -- --nocapture`. Every number in a figure comes from
 those files; the titles summarize them, and the numbers in the titles of
-the bytes, view-spacing and input-size figures are computed from them.
+the latency, bytes, view-spacing and input-size figures are computed
+from them.
 """
 
 import csv
@@ -98,7 +99,7 @@ def cell(rows, exp, n, t):
 
 
 SIZES = [16, 32, 64]
-ALL_SIZES = [16, 32, 64, 128, 256, 512]
+ALL_SIZES = sorted({int(r["n"]) for r in scale_claims})
 
 
 def ci(sd, runs):
@@ -110,6 +111,23 @@ def compiler_cell(attack, n, t):
     n = 64 (200 or 50 seeds), the scaling campaign beyond (40, 10, 5)."""
     r = cell(claims_claims, f"{attack}-ic", n, t)
     return r if r is not None else cell(scale_claims, f"{attack}-ic", n, t)
+
+
+def seed_counts():
+    """The compiler's seeds per point of the latency figure, by n."""
+    by_n = defaultdict(set)
+    for attack in ["chaos", "mixed"]:
+        for n in ALL_SIZES:
+            for ratio, _ in RATIOS:
+                r = compiler_cell(attack, n, int(n * ratio))
+                if r is not None:
+                    by_n[n].add(int(r["runs"]))
+    parts = []
+    for n in ALL_SIZES:
+        if by_n[n]:
+            lo, hi = min(by_n[n]), max(by_n[n])
+            parts.append(f"{lo} at {n}" if lo == hi else f"{lo}-{hi} at {n}")
+    return ", ".join(parts)
 
 
 # 1. Decision rounds against n: compiler (200 seeds) flat, n parallel WXSD rising.
@@ -145,9 +163,9 @@ def figure_latency():
         ax.set_ylabel("decision round (mean, 95% CI)")
         ax.set_title(f"{'WXSD attack' if attack == 'chaos' else 'mixed attack'}")
         ax.set_ylim(bottom=0)
-    axes[0].legend(ncol=1, loc="upper left", fontsize=7)
-    fig.suptitle("Expected latency, n = 16 to 512: constant for the compiler, rising for parallel repetition "
-                 "(200, 200, 50, 40 seeds to n = 128; 10-30 at 256, 5-15 at 512)", y=1.02)
+    axes[0].legend(ncol=3, loc="upper center", bbox_to_anchor=(1.1, -0.2), fontsize=7)
+    fig.suptitle(f"Expected latency, n = {ALL_SIZES[0]} to {ALL_SIZES[-1]}: constant for the compiler, "
+                 f"rising for parallel repetition\n(seeds per point: {seed_counts()})", y=1.04)
     save(fig, "latency_vs_n")
 
 
@@ -233,7 +251,7 @@ def figure_bytes():
 
 # 3. Measured latency against the per-run bound and the theorem's form.
 def figure_bounds():
-    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(1.1 * len(ALL_SIZES) + 4.5, 3.8), sharey=True)
     for ax, attack in zip(axes, ["chaos", "mixed"]):
         labels, measured, bound, theorem, err = [], [], [], [], []
         for n in ALL_SIZES:
@@ -258,7 +276,8 @@ def figure_bounds():
         ax.set_title("WXSD attack" if attack == "chaos" else "mixed attack")
     axes[0].set_ylabel("rounds")
     axes[0].legend(fontsize=7)
-    fig.suptitle("Latency bound of Theorem 5.1, n = 16 to 512: measured against the two forms of the bound", y=1.02)
+    fig.suptitle(f"Latency bound of Theorem 5.1, n = {ALL_SIZES[0]} to {ALL_SIZES[-1]}: "
+                 "measured against the two forms of the bound", y=1.02)
     save(fig, "latency_bounds")
 
 
