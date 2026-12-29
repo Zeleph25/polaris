@@ -303,3 +303,24 @@ broadcast = "wxsd"
 view_spacing = 0
 share_accusations = true
 sizes = [[8, 2], [16, 4], [32, 16]]
+
+# One election for n parallel WXSD (shared_election = true): every instance
+# takes the same leader in each epoch after the first.
+
+[[experiment]]
+name = "parallel-wxsd-shared-election"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+sizes = [[8, 2], [16, 4], [32, 16]]
+
+[[experiment]]
+name = "parallel-wxsd-chaos-shared-election"
+mode = "sim"
+adversary = "wxsd-chaos"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+sizes = [[8, 4], [16, 8]]

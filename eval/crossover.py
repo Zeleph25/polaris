@@ -268,6 +268,7 @@ def main():
                 "byzantine": exp.get("byzantine", job["t"]), "adversary": exp.get("adversary", "mixed"),
                 "loe_rounds": exp.get("loe_rounds", "paper"),
                 "view_spacing": exp.get("view_spacing"), "share_disclosures": bool(exp.get("share_disclosures")),
+                "shared_election": bool(exp.get("shared_election")),
                 "exit_codes": [p.returncode], "ok": status == "ok", "status": status,
                 "wall_s": round(elapsed, 1), "peak_rss_mb": round(job["peak"], 1),
                 "command": [str(c) for c in job["cmd"]],

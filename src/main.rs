@@ -96,6 +96,10 @@ enum Cmd {
         /// WXSD: aggregated vote evidence (BLS multi-signatures).
         #[arg(long)]
         aggregate_votes: bool,
+        /// WXSD in `parallel`: the instances share the leaders of their
+        /// epochs after the first instead of drawing them per instance.
+        #[arg(long)]
+        shared_election: bool,
         /// `ic`: carry accusations from finished instances into the next ones.
         #[arg(long)]
         share_accusations: bool,
@@ -142,6 +146,8 @@ enum Cmd {
         #[arg(long)]
         aggregate_votes: bool,
         #[arg(long)]
+        shared_election: bool,
+        #[arg(long)]
         share_accusations: bool,
         #[arg(long)]
         share_disclosures: bool,
@@ -185,6 +191,8 @@ enum Cmd {
         input_bytes: usize,
         #[arg(long)]
         aggregate_votes: bool,
+        #[arg(long)]
+        shared_election: bool,
         #[arg(long)]
         share_accusations: bool,
         #[arg(long)]
@@ -305,10 +313,12 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             view_spacing,
             input_bytes,
             aggregate_votes,
+            shared_election,
             share_accusations,
             share_disclosures,
             worker_threads,
         } => {
+            check_shared_election(protocol, broadcast, shared_election)?;
             let params = Params::new(n, t)?;
             write_keys(params, run_id, seed, &out)?;
             let last_port = base_port
@@ -338,6 +348,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                     protocol,
                     broadcast,
                     aggregate_votes,
+                    shared_election,
                     share_accusations,
                     share_disclosures,
                     input_bytes,
@@ -399,7 +410,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 cfg.share_accusations,
                 cfg.share_disclosures,
             );
-            let wxsd = wxsd_config(cfg.aggregate_votes);
+            check_shared_election(cfg.protocol, cfg.broadcast, cfg.shared_election)?;
+            let wxsd = wxsd_config(cfg.aggregate_votes, cfg.shared_election);
             with_machines!(
                 cfg.protocol,
                 cfg.broadcast,
@@ -426,6 +438,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             max_rounds,
             input_bytes,
             aggregate_votes,
+            shared_election,
             share_accusations,
             share_disclosures,
             threads,
@@ -453,7 +466,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 share_accusations,
                 share_disclosures,
             );
-            let wxsd = wxsd_config(aggregate_votes);
+            check_shared_election(protocol, broadcast, shared_election)?;
+            let wxsd = wxsd_config(aggregate_votes, shared_election);
             with_machines!(protocol, broadcast, config, wxsd, input_bytes, |m| {
                 sim(&spec, &m, &out)?;
             });
@@ -470,6 +484,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             max_rounds,
             input_bytes,
             aggregate_votes,
+            shared_election,
             share_accusations,
             share_disclosures,
             worker_threads: _,
@@ -491,7 +506,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 share_accusations,
                 share_disclosures,
             );
-            let wxsd = wxsd_config(aggregate_votes);
+            check_shared_election(protocol, broadcast, shared_election)?;
+            let wxsd = wxsd_config(aggregate_votes, shared_election);
             with_machines!(protocol, broadcast, config, wxsd, input_bytes, |m| {
                 local(&spec, &m, out.as_deref()).await?;
             });
@@ -514,11 +530,29 @@ fn resolve(peer: &str) -> anyhow::Result<std::net::SocketAddr> {
         .with_context(|| format!("peer address {peer} resolves to nothing"))
 }
 
-fn wxsd_config(aggregate_votes: bool) -> WxsdConfig {
+fn wxsd_config(aggregate_votes: bool, shared_election: bool) -> WxsdConfig {
     WxsdConfig {
         aggregate_votes,
+        shared_election,
         ..WxsdConfig::default()
     }
+}
+
+/// The shared election is a variant of the baseline over WXSD only.
+fn check_shared_election(
+    protocol: Protocol,
+    broadcast: BroadcastKind,
+    shared: bool,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !shared
+            || matches!(
+                (protocol, broadcast),
+                (Protocol::Parallel, BroadcastKind::Wxsd)
+            ),
+        "the shared election applies to the parallel baseline over WXSD only"
+    );
+    Ok(())
 }
 
 fn ic_config(

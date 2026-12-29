@@ -814,6 +814,26 @@ that record it.
     split each kind into its bytes that do not depend on the inputs and
     the copies of an input it carries (`eval/kinds.toml`, printed by
     `eval/tables.py`).
+24. **The baseline can share one election.** Each WXSD instance draws the
+    leaders of its epochs after the first from a PRF on the instance and
+    the epoch, so the `n` instances of the baseline have independent
+    leaders, and the baseline ends only when the slowest of `n` instances
+    has met an honest leader: the expected decision round grows with `n`,
+    as the paper's analysis of `n` parallel WXSD assumes. WXSD's static
+    election keys the PRF on the epoch alone. With `shared_election`
+    (`--shared-election`, `parallel` over WXSD only; the command line
+    refuses it elsewhere) the instances do the same, so every epoch after
+    the first has one leader for all of them; epoch 1 keeps each
+    instance's sender. Theorem 5.15 of the WXSD paper, that an epoch with
+    an honest leader ends the instance by one round after the epoch,
+    applies to each instance, so the first such epoch ends all of them:
+    with `T` the epoch length and `p = (n - t) / n`, a decision by round
+    `T (1 + G) + 1` with `G` geometric of mean `1 / p`, which does not
+    depend on `n`. Under the WXSD adversary, whose leaders fail their
+    epochs, the runs decide at the start of that epoch's Commit phase or
+    one round later, round `T (G + 2/3)`, of mean `T (1/p + 2/3)`. The
+    switch is off by default, so every earlier result stands; `claims.py`
+    checks the bound on every run that uses it (`eval/election.toml`).
 
 ## Testing
 
@@ -839,7 +859,8 @@ that record it.
   values and forges links, over `(n, t)` up to `(10, 7)` with 40 seeds each.
   Agreement holds every time and validity whenever the sender is honest.
 - WXSD (`crates/polaris-proto/tests/wxsd.rs`), every test in both evidence
-  modes: the honest sender decides
+  modes: with a shared election two instances have their own senders as
+  leaders of epoch 1 and the same leaders after; the honest sender decides
   in the first epoch at the predicted round; a silent sender gives bottom
   at the first honest leader with simultaneous termination; an
   equivocating sender is removed everywhere; a proposal withheld from one
@@ -860,15 +881,20 @@ that record it.
   no later than the first view with an honest leader, and simultaneous
   termination. The same over WXSD, with decision rounds one apart at most.
 - The baselines (`crates/polaris-proto/tests/parallel.rs`): all honest at
-  the predicted rounds over both broadcasts, and the random omission
-  adversaries: agreement on the whole vector, every honest input in place,
-  termination within one round.
+  the predicted rounds over both broadcasts, with and without a shared
+  election over WXSD, and the random omission adversaries: agreement on
+  the whole vector, every honest input in place, termination within one
+  round.
 - The protocol-specific adversaries (`tests/adversaries.rs`): the
   Dolev-Strong adversary against the compiler and the baseline over
   Dolev-Strong, the WXSD adversary against both over WXSD, with and
-  without aggregated evidence, and against sequential views with shared
-  accusations: agreement on the whole vector and every honest input in
-  place.
+  without aggregated evidence, against sequential views with shared
+  accusations and against the baseline with a shared election: agreement
+  on the whole vector and every honest input in place. With a shared
+  election, under the WXSD adversary and the mixed one, the baseline
+  decides by one round after the end of the first epoch past the first
+  whose leader is honest, and under the WXSD adversary not before that
+  epoch's Commit phase (decision 24).
 - Criterion benchmarks for the signatures, the multi-signatures, key file
   loading, `MakeGraph` and accusation verification.
 - The evaluation harness (`eval/`): the experiment matrix run with one

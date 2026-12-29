@@ -155,7 +155,9 @@ the previous broadcast delivered without a decision), `--input-bytes` the
 size of every node's input
 (default: the short label `input-of-<i>`), `--aggregate-votes` makes
 WXSD send commit evidence as one BLS multi-signature instead of the signed
-votes, `--share-accusations` carries the accusations of finished
+votes, `--shared-election` gives the instances of n parallel WXSD the same
+leaders in every epoch after the first instead of one election each
+(decision 24), `--share-accusations` carries the accusations of finished
 instances into the next ones, `--share-disclosures` sends each
 disclosure once per run instead of once per view, and `--worker-threads`
 sets the worker threads of each node's runtime (default one per core;

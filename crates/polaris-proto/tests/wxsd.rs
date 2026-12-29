@@ -561,3 +561,27 @@ fn random_adversaries_keep_agreement_validity_and_simultaneity() {
         }
     });
 }
+
+#[test]
+fn shared_election_gives_every_instance_the_same_later_leaders() {
+    let (kr, keys) = setup(8, 4, 1);
+    let make = |sender: NodeId, config: WxsdConfig| {
+        Wxsd::new(
+            kr.clone(),
+            keys[0].clone(),
+            sender,
+            u64::from(sender),
+            None,
+            config,
+        )
+    };
+    let shared = WxsdConfig::default().sharing_election();
+    let (a, b) = (make(2, shared), make(5, shared));
+    assert_eq!((a.leader(1), b.leader(1)), (2, 5));
+    assert!((2..=64).all(|e| a.leader(e) == b.leader(e)));
+    let (a, b) = (
+        make(2, WxsdConfig::default()),
+        make(5, WxsdConfig::default()),
+    );
+    assert!((2..=64).any(|e| a.leader(e) != b.leader(e)));
+}

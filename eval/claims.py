@@ -35,7 +35,13 @@ delivered in. Under the
 crafting leader of eval/attacks.toml, every completed view a Byzantine
 node led is invalid when odd (it exposed an honest node) and accepted when
 even (a Byzantine one). The bytes a node sends by kind of message add up
-to the bytes it sends, every message having a kind.
+to the bytes it sends, every message having a kind. For n parallel WXSD
+with a shared election (--shared-election), whose instances take the
+leaders of their epochs after the first from one PRF stream: every honest
+node decides by one round after the end of the first epoch e >= 2 whose
+leader is honest (WXSD's Theorem 5.15 applied to each instance), and under
+the WXSD adversary, whose leaders fail their epochs, not before the Commit
+phase of epoch e; the epoch's leaders are recomputed like the views'.
 
 Per cell: the share of honest leaders over the first --views views of every
 seed against (n - t) / n (the fairness of the election, Module 2) and the
@@ -73,6 +79,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aggregate  # noqa: E402
 
 LEADER_PRF = b"polaris/v1/leader"
+WXSD_LEADER_PRF = b"polaris/v1/bb/wxsd/leader"
 SKEW = {"wxsd": 1, "dolev-strong": 0}
 SIG_BYTES = 64  # an Ed25519 signature, the kappa of a disclosure
 MULTISIG_BYTES = 96  # a BLS multi-signature, the kappa of a polarizer
@@ -100,19 +107,34 @@ class Leaders:
         self.crs = {}
         self.missing = polaris is None or not Path(polaris).exists()
 
-    def of(self, seed, n, views):
-        if self.missing:
-            return None
+    def key(self, seed):
         if seed not in self.crs:
             with tempfile.TemporaryDirectory() as d:
                 subprocess.run([self.polaris, "keygen", "--n", "4", "--t", "2", "--seed", str(seed), "--out", d],
                                check=True, stdout=subprocess.DEVNULL)
                 line = next(l for l in Path(d, "keyring.toml").read_text().splitlines() if l.startswith("crs"))
             self.crs[seed] = bytes.fromhex(line.split('"')[1])
-        key = self.crs[seed]
+        return self.crs[seed]
+
+    def of(self, seed, n, views):
+        if self.missing:
+            return None
+        key = self.key(seed)
         out = []
         for v in range(1, views + 1):
             mac = hmac.new(key, LEADER_PRF + struct.pack("<Q", v), hashlib.sha256).digest()
+            out.append(struct.unpack("<Q", mac[:8])[0] % n)
+        return out
+
+    def wxsd_epochs(self, seed, n, epochs=64):
+        """The leaders of WXSD's epochs 2 to `epochs` under a shared
+        election, the same in every instance."""
+        if self.missing:
+            return None
+        key = self.key(seed)
+        out = []
+        for e in range(2, epochs + 1):
+            mac = hmac.new(key, WXSD_LEADER_PRF + struct.pack("<I", e), hashlib.sha256).digest()
             out.append(struct.unpack("<Q", mac[:8])[0] % n)
         return out
 
@@ -147,6 +169,7 @@ def read_run(d, leaders, views):
         "meta": meta, "n": n, "t": t, "seed": seed,
         "honest": honest, "byzantine": byzantine, "nodes": nodes,
         "leaders": leaders.of(seed, n, views),
+        "epoch_leaders": leaders.wxsd_epochs(seed, n) if meta.get("shared_election") else None,
     }
 
 
@@ -166,12 +189,23 @@ def check_run(run):
         "skew": max(decisions) - min(decisions) <= skew,
         "same_view": None, "first_honest": None, "honest_accepted": None,
         "acceptance": None, "latency": None, "views": None, "schedule": None, "crafted": None,
-        "kinds": None,
+        "kinds": None, "shared_epoch": None,
     }
     if all(nd["kinds"] for nd in nodes.values()):
         res["kinds"] = all(sum(b for _, b in nd["kinds"].values()) == nd["bytes"] for nd in nodes.values())
     facts = {"decision": max(decisions), "latency": max(decisions) + skew, "c": c, "R": R, "skew": skew}
     if not ic:
+        if run.get("epoch_leaders"):
+            # The first epoch after the first with an honest leader ends every
+            # instance; under the WXSD adversary none ends earlier.
+            T = 3 * loe_rounds(n, t)
+            e = next((i + 2 for i, l in enumerate(run["epoch_leaders"]) if l not in run["byzantine"]), None)
+            facts["epoch"] = e
+            if e is not None:
+                ok = max(decisions) <= T * e + 1
+                if meta.get("adversary") == "wxsd-chaos":
+                    ok = ok and min(decisions) >= T * (e - 1) + 2 * T // 3
+                res["shared_epoch"] = ok
         return res, facts
     decided = {next((v for v, tg in nd["views"].items() if tg.get("outcome") == "decided"), None) for nd in nodes.values()}
     res["same_view"] = len(decided) == 1 and None not in decided
@@ -254,11 +288,12 @@ CHECKS = [
     ("schedule", "decision = view schedule"),
     ("crafted", "crafted views"),
     ("kinds", "bytes = sum over kinds"),
+    ("shared_epoch", "first honest epoch"),
 ]
 
 
 RUN_FIELDS = ("experiment", "protocol", "n", "t", "seed", "input_bytes", "decision", "latency", "u_star", "x",
-              "views_started", "bound", "bb_max", "bb_views", "bytes", "failed")
+              "epoch", "views_started", "bound", "bb_max", "bb_views", "bytes", "failed")
 
 
 def run_row(run, res, facts):
@@ -271,7 +306,7 @@ def run_row(run, res, facts):
         "n": run["n"], "t": run["t"], "seed": run["seed"],
         "input_bytes": run["meta"].get("input_bytes", 0),
         "decision": facts["decision"], "latency": facts["latency"],
-        "u_star": facts.get("u_star"), "x": facts.get("x"),
+        "u_star": facts.get("u_star"), "x": facts.get("x"), "epoch": facts.get("epoch"),
         "views_started": facts.get("views_started"), "bound": facts.get("bound"),
         "bb_max": max((bb[v] for v in range(1, u_star + 1) if v in bb), default=None),
         "bb_views": ";".join(f"{v}:{bb[v]}" for v in sorted(bb)),

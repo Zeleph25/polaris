@@ -69,6 +69,8 @@ def sim_command(binary, exp, n, t, rep, d, defaults):
         cmd += ["--view-spacing", str(exp["view_spacing"])]
     if exp.get("aggregate_votes"):
         cmd += ["--aggregate-votes"]
+    if exp.get("shared_election"):
+        cmd += ["--shared-election"]
     if exp.get("share_accusations"):
         cmd += ["--share-accusations"]
     if exp.get("share_disclosures"):
@@ -135,6 +137,8 @@ def run_net(binary, exp, n, t, rep, d, defaults, port, hosts, tools, workers):
         gen += ["--view-spacing", str(exp["view_spacing"])]
     if exp.get("aggregate_votes"):
         gen += ["--aggregate-votes"]
+    if exp.get("shared_election"):
+        gen += ["--shared-election"]
     if exp.get("share_accusations"):
         gen += ["--share-accusations"]
     if exp.get("share_disclosures"):
@@ -201,6 +205,7 @@ def run_once(binary, exp, n, t, rep, out, defaults, port, hosts, tools):
         "worker_threads": workers,
         "byzantine": exp.get("byzantine", t) if mode == "sim" else 0,
         "adversary": exp.get("adversary", "mixed") if mode == "sim" else None,
+        "shared_election": bool(exp.get("shared_election")),
         "exit_codes": codes, "ok": ok, "wall_s": round(elapsed, 3),
     }, indent=2))
     status = "ok" if ok else f"FAILED {codes}"

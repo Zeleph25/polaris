@@ -38,6 +38,16 @@ fn wxsd(kr: &Arc<Keyring>, keys: &Arc<NodeKeys>) -> Parallel<Wxsd> {
     )
 }
 
+/// The instances share the leaders of their epochs after the first.
+fn wxsd_shared(kr: &Arc<Keyring>, keys: &Arc<NodeKeys>) -> Parallel<Wxsd> {
+    Parallel::with_wxsd(
+        kr.clone(),
+        keys.clone(),
+        WxsdConfig::default().sharing_election(),
+        input(keys.id),
+    )
+}
+
 /// Agreement on the whole vector, validity for every honest entry.
 fn check<B: Broadcast>(sim: &Simulator<Parallel<B>>, byzantine: &[NodeId], n: usize) -> ParOutput {
     let outs: Vec<ParOutput> = sim
@@ -88,16 +98,19 @@ fn parallel_dolev_strong_all_honest() {
 
 #[test]
 fn parallel_wxsd_all_honest() {
-    let (n, t) = (6, 2);
-    let (kr, keys) = setup(n, t, 1);
-    let nodes = keys.iter().map(|k| Node::Honest(wxsd(&kr, k))).collect();
-    let mut sim = Simulator::new(kr.params, RUN, nodes).unwrap();
-    // Every instance terminates in the first Commit round of its epoch 1.
-    let last = 2 * (kr.params.diameter_bound() + 1);
-    assert_eq!(sim.run_until_decided(100).unwrap(), last + 1);
-    check(&sim, &[], n);
-    for i in 0..n as NodeId {
-        assert_eq!(sim.metrics(i).decision_round(), Some(last));
+    for make in [wxsd, wxsd_shared] {
+        let (n, t) = (6, 2);
+        let (kr, keys) = setup(n, t, 1);
+        let nodes = keys.iter().map(|k| Node::Honest(make(&kr, k))).collect();
+        let mut sim = Simulator::new(kr.params, RUN, nodes).unwrap();
+        // Every instance terminates in the first Commit round of its epoch 1,
+        // whose leader is its sender with or without a shared election.
+        let last = 2 * (kr.params.diameter_bound() + 1);
+        assert_eq!(sim.run_until_decided(100).unwrap(), last + 1);
+        check(&sim, &[], n);
+        for i in 0..n as NodeId {
+            assert_eq!(sim.metrics(i).decision_round(), Some(last));
+        }
     }
 }
 
@@ -150,4 +163,9 @@ fn parallel_dolev_strong_random_adversaries() {
 #[test]
 fn parallel_wxsd_random_adversaries() {
     random_cases(wxsd, &[(4, 1), (6, 2), (8, 4), (8, 6)], 10);
+}
+
+#[test]
+fn parallel_wxsd_shared_election_random_adversaries() {
+    random_cases(wxsd_shared, &[(4, 1), (6, 2), (8, 4), (8, 6)], 10);
 }

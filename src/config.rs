@@ -92,6 +92,10 @@ pub struct NodeConfig {
     /// multi-signature instead of the votes themselves.
     #[serde(default)]
     pub aggregate_votes: bool,
+    /// WXSD in `parallel`: the instances share the leaders of their epochs
+    /// after the first.
+    #[serde(default)]
+    pub shared_election: bool,
     /// Input size in bytes for `ic` and `parallel`; 0 means the short label.
     #[serde(default)]
     pub input_bytes: usize,

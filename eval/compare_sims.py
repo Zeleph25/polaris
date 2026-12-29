@@ -7,16 +7,17 @@
 Runs `polaris sim` with both binaries over every protocol, broadcast and
 adversary at small n (the compiler and the baseline over Dolev-Strong and
 WXSD, with and without aggregated votes, shared accusations, shared
-disclosures and sequential views, the signed echo, and every adversary
-that applies), then compares what the runs wrote: the Byzantine set, every
-honest node's output and decision round, and every record of its metrics
-file (rounds, messages, bytes, late messages, the per-view tags and the
-sends by kind of message when both binaries record them),
-apart from the signature checks and the nanoseconds spent on them, which
-the simulator's memo and the copies a node sees change. --new-args passes
-extra options to the new binary only, for example --threads or
---every-copy. Exits nonzero on any difference and prints the first one of
-each run.
+disclosures, sequential views and the baseline's shared election, the
+signed echo, and every adversary that applies; a cell whose options the
+old binary does not have is skipped), then compares what the runs wrote:
+the Byzantine set, every honest node's output and decision round, and
+every record of its metrics file (rounds, messages, bytes, late messages,
+the per-view tags and the sends by kind of message when both binaries
+record them), apart from the signature checks and the nanoseconds spent
+on them, which the simulator's memo and the copies a node sees change.
+--new-args passes extra options to the new binary only, for example
+--threads or --every-copy. Exits nonzero on any difference and prints the
+first one of each run.
 
     eval/compare_sims.py --results eval/results/crossover-old eval/results/crossover
 
@@ -66,6 +67,9 @@ CELLS = [
     ("par-wxsd-mixed", PAR_WXSD + ["--adversary", "mixed", "--input-bytes", "1024"]),
     ("par-wxsd-chaos", PAR_WXSD + ["--adversary", "wxsd-chaos"]),
     ("par-wxsd-chaos-agg", PAR_WXSD + ["--adversary", "wxsd-chaos", "--aggregate-votes", "--input-bytes", "1024"]),
+    ("par-wxsd-chaos-agg-shared", PAR_WXSD + ["--adversary", "wxsd-chaos", "--aggregate-votes", "--shared-election",
+                                              "--input-bytes", "1024"]),
+    ("par-wxsd-mixed-shared", PAR_WXSD + ["--adversary", "mixed", "--shared-election"]),
 ]
 
 SIZES = [(6, 3), (8, 4), (8, 6)]
@@ -169,9 +173,14 @@ def main():
     out = Path(args.out)
     old_extra, new_extra = args.old_args.split(), args.new_args.split()
 
+    known = subprocess.run([args.old, "sim", "--help"], capture_output=True, text=True).stdout
     runs = failures = 0
     for name, cell in CELLS:
         if args.only and args.only not in name:
+            continue
+        unknown = [a for a in cell if a.startswith("--") and a not in known]
+        if unknown:
+            print(f"skip {name}: the old binary has no {' '.join(unknown)}", flush=True)
             continue
         for n, t in SIZES:
             for seed in range(1, args.seeds + 1):

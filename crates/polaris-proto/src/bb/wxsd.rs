@@ -21,7 +21,8 @@
 //! everyone before the next phase's messages are formed.
 //!
 //! An epoch is three phases. Propose: the leader (the sender in epoch 1, a
-//! PRF choice after) TrustCasts a value with the freshest commit evidence it
+//! PRF choice after, per instance or shared by all instances with
+//! `shared_election`) TrustCasts a value with the freshest commit evidence it
 //! has seen, or the bottom value with no evidence. Vote: a node TrustCasts a
 //! vote for the proposed value's digest if the leader is still in its graph,
 //! and an abstention otherwise. Commit: if every node in its graph voted for
@@ -161,6 +162,10 @@ pub struct WxsdConfig {
     /// Sign votes with BLS as well and send commit evidence as one
     /// multi-signature instead of the votes themselves.
     pub aggregate_votes: bool,
+    /// Draw the leaders of epochs 2 and later from one PRF stream for every
+    /// instance instead of one stream per instance, so that instances run
+    /// side by side share them.
+    pub shared_election: bool,
 }
 
 impl Default for WxsdConfig {
@@ -168,6 +173,7 @@ impl Default for WxsdConfig {
         Self {
             max_epochs: 64,
             aggregate_votes: false,
+            shared_election: false,
         }
     }
 }
@@ -175,6 +181,11 @@ impl Default for WxsdConfig {
 impl WxsdConfig {
     pub fn aggregated(mut self) -> Self {
         self.aggregate_votes = true;
+        self
+    }
+
+    pub fn sharing_election(mut self) -> Self {
+        self.shared_election = true;
         self
     }
 }
@@ -405,7 +416,12 @@ impl Wxsd {
         if epoch == 1 {
             return self.sender;
         }
-        let mut input = self.instance.to_le_bytes().to_vec();
+        // The shared stream is keyed by the epoch alone.
+        let mut input = if self.config.shared_election {
+            Vec::new()
+        } else {
+            self.instance.to_le_bytes().to_vec()
+        };
         input.extend_from_slice(&epoch.to_le_bytes());
         self.keyring
             .prf()
