@@ -786,6 +786,29 @@ python3 eval/crossover.py eval/kinds.toml --out eval/results/kinds --tiers 2 --j
 python3 eval/claims.py eval/results/kinds
 ```
 
+### n parallel WXSD with one election
+
+With independent elections, n parallel WXSD waits for the slowest of n
+instances to meet an honest leader, so its decision round grows with n.
+With `--shared-election` the instances share the leaders of their epochs
+after the first, the first honest one ends them all, and the expected
+decision round no longer depends on n (decision 24). `eval/election.toml`
+reruns the baseline of the crossover campaign (n = 16, 32, 64) and of the
+scaling one (n = 128) with the shared election, at t = n/2 and 3n/4 under
+the WXSD adversary and the mixed one, on the same seeds, so that every run
+pairs with the independent baseline and the compiler on its seed.
+`claims.py` checks the epoch every run decides in; `tables.py` and
+`figures.py` set the three side by side with the mean `T (1/p + 2/3)`
+expected under the WXSD adversary. One seed of every cell first, to size
+the campaign:
+
+```
+python3 eval/crossover.py eval/election.toml --out eval/results/election --tiers 1,2 --pilot --jobs 12 --reserve-gb 64
+python3 eval/crossover.py eval/election.toml --out eval/results/election --tiers 1 --jobs 24 --reserve-gb 64
+python3 eval/crossover.py eval/election.toml --out eval/results/election --tiers 2 --jobs 6 --reserve-gb 64
+python3 eval/claims.py eval/results/election
+```
+
 ## Conventions
 
 - Protocol logic never does I/O: it lives in `polaris-proto` as round

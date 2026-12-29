@@ -5,14 +5,16 @@
 
 <results-dir> holds scale/ (claims.csv and runs.csv of the crossover and
 scaling campaigns read as one), claims/, spacing/ and, when they have
-run, rounds/, lin/ and kinds/, each as eval/claims.py writes them.
+run, rounds/, lin/, kinds/ and election/, each as eval/claims.py writes
+them.
 
 Prints the Remark 1 table (the expected maximum of the broadcast latencies
 against lc_BB and against the bound a geometric tail gives), the
 dissemination table, the view-spacing tables (measured, then the decision
 round at every spacing from the schedule of the views), the table of the
-shorter LearnOrExpose round counts, the input-size tables and the bytes
-by kind of message.
+shorter LearnOrExpose round counts, the input-size tables, the bytes
+by kind of message, and n parallel WXSD with one election next to the
+compiler and the independent baseline.
 """
 
 import csv
@@ -332,3 +334,43 @@ if os.path.exists(kinds_path):
                lambda line: line[0], 1e6,
                ["loe-accuse", "bb-accuse", "accuse", "bb-vote", "bb-commit", "bb-propose", "bb-equivocation",
                 "loe-disclose", "disclose"])
+
+
+# n parallel WXSD with one election (eval/election.toml, decision 24) next to the compiler and the
+# independent baseline on the same cells and seeds: mean decision round and MB per honest node. Under the
+# WXSD adversary every run decides at T e - T/3 or one round later, e the first epoch after the first
+# with an honest leader; the mean of T e - T/3 over the leaders the seeds drew, and its expectation
+# T (1/p + 2/3) with T = 3R and p = (n - t) / n.
+if os.path.exists(f"{ROOT}/election/runs.csv"):
+    election_runs = read(f"{ROOT}/election/runs.csv")
+
+    def runs_of(rows, exp, n, t):
+        return [r for r in rows if r["experiment"] == exp and int(r["n"]) == n and int(r["t"]) == t]
+
+    print("\n## n parallel WXSD with one election\n")
+    print("| attack | n | t | seeds | compiler | n x WXSD, independent | n x WXSD, one election "
+          "| T e - T/3, drawn leaders | T (1/p + 2/3) | one election / compiler "
+          "| MB: compiler | MB: independent | MB: one election |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    cells = sorted({(r["experiment"].split("-")[0], int(r["n"]), int(r["t"])) for r in election_runs},
+                   key=lambda k: (k[0] != "chaos", k[1], k[2]))
+    for attack, n, t in cells:
+        comp = runs_of(scale_runs, f"{attack}-ic", n, t)
+        ind = runs_of(scale_runs, f"{attack}-par", n, t)
+        one = runs_of(election_runs, f"{attack}-par-shared", n, t)
+        T = 3 * (-(-2 * n // (n - t)) + 1)
+
+        def rounds(rs):
+            return f"{mean([float(r['decision']) for r in rs]):.1f}" if rs else "-"
+
+        def mb(rs):
+            return f"{mean([float(r['bytes']) for r in rs]) / 1e6:.2f}" if rs else "-"
+
+        drawn = [T * int(r["epoch"]) - T // 3 for r in one if r.get("epoch")]
+        chaos = attack == "chaos"
+        ratio = (f"{mean([float(r['decision']) for r in one]) / mean([float(r['decision']) for r in comp]):.2f}"
+                 if one and comp else "-")
+        print(f"| {'WXSD' if chaos else 'mixed'} | {n} | {t} | {len(comp)}/{len(ind)}/{len(one)} | {rounds(comp)} | "
+              f"{rounds(ind)} | {rounds(one)} | {f'{mean(drawn):.1f}' if chaos and drawn else '-'} | "
+              f"{f'{T * (n / (n - t) + 2 / 3):.1f}' if chaos else '-'} | {ratio} | "
+              f"{mb(comp)} | {mb(ind)} | {mb(one)} |")

@@ -8,7 +8,8 @@ claims.csv, runs.csv (and crossover/crossover.csv) as eval/claims.py and
 eval/crossover_report.py write them, scale/ with the claims.csv and
 runs.csv of the crossover and scaling campaigns read as one (n = 16 and
 up), spacing/ and lin/ with the runs.csv of the view-spacing and
-input-size campaigns, sweep.log (the table of the full LearnOrExpose
+input-size campaigns, election/ with the claims.csv of n parallel WXSD
+with one election, sweep.log (the table of the full LearnOrExpose
 sweep) and chain.log (the table of the chain_of_cliques test), both from
 `cargo test ... -- --nocapture`. Every number in a figure comes from
 those files; the titles summarize them, and the numbers in the titles of
@@ -89,6 +90,7 @@ scale_claims = read(ROOT / "scale" / "claims.csv")
 scale_runs = read(ROOT / "scale" / "runs.csv")
 spacing_runs = read(ROOT / "spacing" / "runs.csv") if (ROOT / "spacing" / "runs.csv").exists() else []
 lin_runs = read(ROOT / "lin" / "runs.csv") if (ROOT / "lin" / "runs.csv").exists() else []
+election_claims = read(ROOT / "election" / "claims.csv") if (ROOT / "election" / "claims.csv").exists() else []
 
 
 def cell(rows, exp, n, t):
@@ -682,6 +684,79 @@ def figure_lin():
     save(fig, "input_size")
 
 
+# 10. n parallel WXSD with one election against the compiler and the independent baseline: decision rounds
+# and bytes against n, with the mean T (1/p + 2/3) expected under the WXSD attack.
+def figure_election():
+    if not election_claims:
+        print("no election/claims.csv")
+        return
+    sizes = sorted({int(r["n"]) for r in election_claims})
+    constructions = [
+        ("compiler", lambda a, n, t: compiler_cell(a, n, t), dict(marker="o", linestyle="-")),
+        ("n parallel WXSD, independent elections",
+         lambda a, n, t: cell(scale_claims, f"{a}-par", n, t), dict(marker="s", linestyle="--")),
+        ("n parallel WXSD, one election",
+         lambda a, n, t: cell(election_claims, f"{a}-par-shared", n, t),
+         dict(marker="^", linestyle=":", markerfacecolor="white")),
+    ]
+    fig, axes = plt.subplots(2, 2, figsize=(9.5, 7.6), sharex=True)
+    at = {}
+    handles = {}
+    for col, attack in enumerate(["chaos", "mixed"]):
+        for ratio, rlabel in [(0.5, "t = n/2"), (0.75, "t = 3n/4")]:
+            for name, get, style in constructions:
+                xs, ys, es, mbs = [], [], [], []
+                for n in sizes:
+                    r = get(attack, n, int(n * ratio))
+                    if r is None:
+                        continue
+                    xs.append(n)
+                    ys.append(float(r["decision_mean"]))
+                    es.append(ci(r["decision_sd"], r["runs"]))
+                    mbs.append(float(r["bytes_mean"]) / 1e6)
+                    at[(attack, ratio, name, n)] = (ys[-1], mbs[-1])
+                if not xs:
+                    continue
+                kw = dict(color=COLORS[ratio], linewidth=1.6, markersize=6.5, label=f"{name}, {rlabel}", **style)
+                axes[0][col].errorbar(xs, ys, yerr=es, capsize=3, **kw)
+                line, = axes[1][col].plot(xs, mbs, **kw)
+                handles.setdefault(kw["label"], line)
+            if attack == "chaos":
+                n = sizes[0]
+                t = int(n * ratio)
+                T = 3 * (-(-2 * n // (n - t)) + 1)
+                expected = T * (n / (n - t) + 2 / 3)
+                label = f"one election, expected mean T (1/p + 2/3) = {expected:.0f}, {rlabel}"
+                handles.setdefault(label, axes[0][col].axhline(expected, color=COLORS[ratio], linewidth=0.8,
+                                                               alpha=0.5, label=label))
+        axes[0][col].set_title("WXSD attack" if attack == "chaos" else "mixed attack")
+        axes[0][col].set_ylabel("decision round (mean, 95% CI)")
+        axes[0][col].set_ylim(bottom=0)
+        axes[1][col].set_yscale("log")
+        axes[1][col].set_ylabel("MB sent per honest node")
+        axes[1][col].set_xlabel("n")
+        for ax in (axes[0][col], axes[1][col]):
+            ax.set_xscale("log", base=2)
+            ax.set_xlim(sizes[0] / 1.4, sizes[-1] * 1.4)
+            ax.set_xticks(sizes)
+            ax.set_xticklabels([str(n) for n in sizes])
+    fig.legend(list(handles.values()), list(handles.keys()), ncol=2, loc="lower center", fontsize=7)
+    shared = [n for (a, ratio, name, n) in at if a == "chaos" and ratio == 0.75 and name.endswith("one election")]
+    comp = None
+    if shared:
+        big = max(shared)
+        one = at[("chaos", 0.75, "n parallel WXSD, one election", big)]
+        comp = at.get(("chaos", 0.75, "compiler", big))
+    if comp is not None:
+        title = (f"n parallel WXSD with one election, WXSD attack, n = {big}, t = 3n/4: {one[0]:.0f} rounds against "
+                 f"{comp[0]:.0f} for the compiler, at {one[1] / comp[1]:.1f} times its bytes")
+    else:
+        title = f"n parallel WXSD with one election, n = {sizes[0]} to {sizes[-1]}"
+    fig.suptitle(title, y=1.0, fontsize=10)
+    fig.tight_layout(rect=(0, 0.12, 1, 0.97))
+    save(fig, "election")
+
+
 figure_latency()
 figure_bytes()
 figure_bounds()
@@ -691,3 +766,4 @@ figure_attacks()
 figure_sweep()
 figure_spacing()
 figure_lin()
+figure_election()

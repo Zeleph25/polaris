@@ -1,0 +1,68 @@
+# Does n parallel WXSD keep up with the compiler when its instances share
+# one election? The baseline of eval/crossover.toml (n = 16, 32, 64) and
+# of tier 1 of eval/scale.toml (n = 128) with the shared election
+# (decision 24), at t = n/2 and 3n/4, under the WXSD adversary and the
+# mixed one, on the same seeds as those campaigns. Run with
+# eval/crossover.py, then read with eval/claims.py; the README's section on
+# the shared election gives the commands.
+
+[defaults]
+reps = 20
+max_rounds = 5000
+
+# Tier 1: the sizes of the crossover campaign, 20 seeds a cell.
+
+[[experiment]]
+name = "chaos-par-shared"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+sizes = [[16, 8], [16, 12], [32, 16], [32, 24], [64, 32], [64, 48]]
+
+[[experiment]]
+name = "mixed-par-shared"
+tier = 1
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+input_bytes = 1024
+adversary = "mixed"
+sizes = [[16, 8], [16, 12], [32, 16], [32, 24], [64, 32], [64, 48]]
+
+# Tier 2: n = 128, the size of tier 1 of the scaling campaign, ten seeds a
+# cell and four threads a run, as there.
+
+[[experiment]]
+name = "chaos-par-shared"
+tier = 2
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+input_bytes = 1024
+adversary = "wxsd-chaos"
+reps = 10
+threads = 4
+sizes = [[128, 64], [128, 96]]
+
+[[experiment]]
+name = "mixed-par-shared"
+tier = 2
+mode = "sim"
+protocol = "parallel"
+broadcast = "wxsd"
+aggregate_votes = true
+shared_election = true
+input_bytes = 1024
+adversary = "mixed"
+reps = 10
+threads = 4
+sizes = [[128, 64], [128, 96]]
